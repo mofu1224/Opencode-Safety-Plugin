@@ -47,7 +47,7 @@ opencode api get "/api/model?types=decision"
     {
       "package": "../path/to/Opencode-Safety-Plugin",
       "options": {
-        "model": "opencode/jev-1.13-free",
+        "model": "openrouter/liquid/d1.2-ultra",
         "mode": "observe"
       }
     }
@@ -55,6 +55,21 @@ opencode api get "/api/model?types=decision"
 }
 ```
 
+OpenRouterを使う場合は、`/connect` で接続したうえで、データを保持しない経路（ZDR）をモデルごとに指定できます。
+
+```jsonc
+{
+  "providers": {
+    "openrouter": {
+      "models": {
+        "liquid/d1.2-ultra": {
+          "settings": { "provider": { "zdr": true, "data_collection": "deny" } }
+        }
+      }
+    }
+  }
+}
+```
 | 項目 | 既定値 | 内容 |
 | --- | --- | --- |
 | `model` | 必須 | `provider/model` 形式の意思決定モデル |
@@ -101,7 +116,7 @@ npm run check
 評価は、コマンドを実行せずに実際のモデルで判定だけを行います。評価用の文はモデルの提供元へ送られます。
 
 ```sh
-npm run eval -- opencode/jev-1.13-free --risk 0.5
+npm run eval -- openrouter/liquid/d1.2-ultra --risk 0.5
 ```
 
 Windowsで `opencode` を起動できないときは、`OPENCODE_BIN` に実行ファイルのパスを指定してください。

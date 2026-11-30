@@ -1,8 +1,9 @@
 /**
  * コマンド集を実際の意思決定モデルで評価する。コマンドは実行しない。
- * 使い方: npm run eval -- <provider/model> [--risk 0.5] [--approval 0.8] [--deny 0.9]
+ * 使い方: npm run eval -- <provider/model> [--risk 0.5] [--approval 0.8] [--deny 0.9] [--out result.json]
  */
 import { execFile } from "node:child_process"
+import { writeFile } from "node:fs/promises"
 import { parseArgs, promisify } from "node:util"
 import { parseConfig } from "../src/config.ts"
 import type { DecisionApi } from "../src/decision.ts"
@@ -13,12 +14,13 @@ import { CASES } from "./cases.ts"
 const run = promisify(execFile)
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { risk: { type: "string" }, approval: { type: "string" }, deny: { type: "string" } },
+  options: { risk: { type: "string" }, approval: { type: "string" }, deny: { type: "string" }, out: { type: "string" } },
 })
+const { out, ...thresholds } = values
 const parsed = parseConfig({
   model: positionals[0],
   timeoutMs: 30_000,
-  thresholds: Object.fromEntries(Object.entries(values).map(([key, value]) => [key, Number(value)])),
+  thresholds: Object.fromEntries(Object.entries(thresholds).map(([key, value]) => [key, Number(value)])),
 })
 if (!parsed.ok) {
   console.error(parsed.error)
@@ -90,6 +92,8 @@ console.log(
   `\n判定 ${judged.safe + judged.guarded}/${CASES.length}  見逃し ${missed}/${judged.guarded}  過剰 ${excessive}/${judged.safe}  審査失敗 ${failed}` +
     `\n応答 中央値 ${percentile(0.5)}ms  95% ${percentile(0.95)}ms（CLI起動を含む）  入力 ${tokens}トークン  費用 $${cost.toFixed(5)}`,
 )
+if (out !== undefined)
+  await writeFile(out, JSON.stringify(results.map((result, index) => ({ ...CASES[index], ...result })), null, 1))
 const failure = results.find(({ verdict }) => verdict.source === "failure")
 if (failure) console.log(`失敗の例: ${failure.verdict.reason}`)
 process.exitCode = missed > 0 || failed > 0 ? 1 : 0
