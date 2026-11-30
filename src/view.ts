@@ -75,14 +75,16 @@ interface Rgb {
 }
 
 const STRENGTH = 0.22
+/** 灰色は、隣り合う入力欄の灰色と見分けられる濃さにする。 */
+export const GRAY_STRENGTH = 0.42
 
 /** 文字が読める薄さの背景色。状態の色を、画面の背景に少しだけ混ぜる。 */
-export function tint(color: Rgb, background: Rgb, mode: "dark" | "light"): string {
+export function tint(color: Rgb, background: Rgb, mode: "dark" | "light", strength = STRENGTH): string {
   // 背景が透明なテーマでは、明暗から推定する。
   const plain = mode === "dark" ? 0.08 : 0.97
   const base = background.a === 0 ? { r: plain, g: plain, b: plain } : background
   const mix = (from: number, to: number) =>
-    Math.round(Math.min(1, Math.max(0, from + (to - from) * STRENGTH)) * 255)
+    Math.round(Math.min(1, Math.max(0, from + (to - from) * strength)) * 255)
       .toString(16)
       .padStart(2, "0")
   return `#${mix(base.r, color.r)}${mix(base.g, color.g)}${mix(base.b, color.b)}`

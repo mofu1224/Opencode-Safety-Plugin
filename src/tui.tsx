@@ -1,9 +1,9 @@
 /** @jsxImportSource @opentui/solid */
 import { Plugin } from "@opencode/plugin/tui"
 import type { BoxRenderable } from "@opentui/core"
-import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js"
+import { createSignal, onCleanup, onMount, Show } from "solid-js"
 import { STATUS_RPC, type Status } from "./status.ts"
-import { EMPTY, fit, render, tint, update, type Board, type Tone, type View } from "./view.ts"
+import { EMPTY, fit, GRAY_STRENGTH, render, tint, update, type Board, type Tone, type View } from "./view.ts"
 
 const TICK_MS = 100
 
@@ -32,34 +32,25 @@ export default Plugin.define({
         tone === "info" ? context.theme.text.muted : context.theme.text.feedback[tone].base,
         context.theme.background.base,
         context.themeMode,
+        tone === "info" ? GRAY_STRENGTH : undefined,
       )
 
-    /** 入力欄の下の行に場所を1行分作り、そこへ重ねる。 */
+    /** 入力欄の下端の線に重ね、入力欄との間に空白を作らない。左端は入力欄の縦線を避ける。 */
     const Line = (props: { view: View }) => {
-      const [line, setLine] = createSignal<BoxRenderable>()
       const [width, setWidth] = createSignal(0)
-      createEffect(() => {
-        const row = line()?.parent as BoxRenderable | null | undefined
-        if (!row) return
-        row.paddingTop = 1
-        onCleanup(() => {
-          if (!row.isDestroyed) row.paddingTop = 0
-        })
-      })
       return (
         <box
-          ref={(box: BoxRenderable) => queueMicrotask(() => setLine(box))}
           onSizeChange={function (this: BoxRenderable) {
             setWidth(this.width)
           }}
           position="absolute"
-          top={0}
-          left={0}
-          width="100%"
+          top={-1}
+          left={1}
+          right={0}
           height={1}
           flexDirection="row"
           gap={2}
-          paddingLeft={2}
+          paddingLeft={1}
           paddingRight={2}
           backgroundColor={background(props.view.tone)}
         >
