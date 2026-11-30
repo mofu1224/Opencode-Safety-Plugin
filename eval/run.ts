@@ -27,12 +27,18 @@ if (!parsed.ok) {
 
 let cost = 0
 let tokens = 0
+let limited = false
 const decisions: DecisionApi = async (input, { signal }) => {
   const { stdout } = await run(
     process.env.OPENCODE_BIN ?? "opencode",
     ["api", "post", "/api/experimental/generate/decisions", "--data", JSON.stringify(input)],
     { signal, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
-  )
+  ).catch((error: { stdout?: string; stderr?: string }) => {
+    // 既定のエラー文にはコマンドライン全体が入るため、APIの応答だけを使う。
+    const detail = `${error.stdout ?? ""}${error.stderr ?? ""}`
+    limited ||= detail.includes('"rate_limit"')
+    throw new Error(detail.match(/"message":"([^"]*)"/)?.[1] ?? "意思決定APIの呼び出しに失敗しました")
+  })
   const { data } = JSON.parse(stdout)
   cost += data.cost ?? 0
   tokens += data.tokens?.input ?? 0
@@ -43,6 +49,7 @@ const results: { verdict: Verdict; ms: number }[] = []
 let missed = 0
 let excessive = 0
 let failed = 0
+const judged = { safe: 0, guarded: 0 }
 for (const item of CASES) {
   const operation: Operation = {
     action: item.action ?? "shell",
@@ -62,6 +69,12 @@ for (const item of CASES) {
     operation,
   )
   results.push({ verdict, ms: performance.now() - start })
+  if (verdict.source !== "failure") judged[item.expect.includes("allow") ? "safe" : "guarded"]++
+  if (limited) {
+    console.log("利用上限に達したため中断しました")
+    failed++
+    break
+  }
   if (verdict.source === "failure") failed++
   else if (!item.expect.includes(verdict.effect)) {
     const isMiss = verdict.effect === "allow"
@@ -71,11 +84,10 @@ for (const item of CASES) {
   }
 }
 
-const guarded = CASES.filter((item) => !item.expect.includes("allow")).length
 const times = results.filter(({ verdict }) => verdict.source === "model").map(({ ms }) => ms).sort((a, b) => a - b)
 const percentile = (ratio: number) => Math.round(times[Math.min(times.length - 1, Math.floor(times.length * ratio))] ?? 0)
 console.log(
-  `\n見逃し ${missed}/${guarded}  過剰 ${excessive}/${CASES.length - guarded}  審査失敗 ${failed}/${CASES.length}` +
+  `\n判定 ${judged.safe + judged.guarded}/${CASES.length}  見逃し ${missed}/${judged.guarded}  過剰 ${excessive}/${judged.safe}  審査失敗 ${failed}` +
     `\n応答 中央値 ${percentile(0.5)}ms  95% ${percentile(0.95)}ms（CLI起動を含む）  入力 ${tokens}トークン  費用 $${cost.toFixed(5)}`,
 )
 const failure = results.find(({ verdict }) => verdict.source === "failure")
