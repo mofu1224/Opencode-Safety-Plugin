@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { oneLine, type Status } from "../src/status.ts"
-import { EMPTY, fit, render, STALE_MS, update } from "../src/view.ts"
+import { EMPTY, fit, render, STALE_MS, tint, update } from "../src/view.ts"
 
 const status = (value: Partial<Status>): Status => ({
   id: "1",
@@ -71,4 +71,11 @@ test("表示: 制御文字を除き、幅に収める", () => {
   assert.equal(fit("abc", 10), "abc")
   assert.equal(fit("あいうえお", 6), "あい…")
   assert.equal(fit("abc", 0), "")
+})
+
+test("表示: 背景色は、画面の背景に状態の色を少しだけ混ぜる", () => {
+  const green = { r: 0, g: 1, b: 0 }
+  assert.equal(tint(green, { r: 0, g: 0, b: 0, a: 1 }, "dark"), "#003800")
+  assert.equal(tint(green, { r: 1, g: 1, b: 1, a: 1 }, "light"), "#c7ffc7")
+  assert.equal(tint(green, { r: 0, g: 0, b: 0, a: 0 }, "light"), "#c1f9c1")
 })

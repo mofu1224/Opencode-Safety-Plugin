@@ -1,6 +1,6 @@
 {
   "name": "opencode-safety-plugin",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "private": true,
   "description": "OpenCodeのコマンド実行を意思決定モデルで審査するプラグイン",
   "type": "module",
