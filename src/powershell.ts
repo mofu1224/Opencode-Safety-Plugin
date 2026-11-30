@@ -15,6 +15,8 @@ interface Info {
   readonly str: boolean
 }
 const UNKNOWN: Info = { path: false, text: false, str: false }
+/** 呼び出し演算子で使う、変わらない名前。 */
+const CONSTANT = "constant"
 const LITERAL: Info = { path: true, text: true, str: true }
 /** 空や \ で始まる文字列は、つなげるとUNCパスになりうるため、パスとして扱わない。 */
 const isPathLiteral = (value: string) => /^(?:[^\\/]|\/[\w.~])/.test(value)
@@ -38,20 +40,20 @@ const fail = (): never => {
 
 /** 挙動を変える自動変数。代入を認めない。 */
 const RESERVED =
-  /^(PS.*|env|ExecutionContext|HOME|PWD|OutputEncoding|OFS|Maximum.*|Log.*|Form.*|input|args|this|_|true|false|null|Error|Host|Profile|ConfirmPreference|WhatIf.*|Debug.*|Verbose.*|Information.*|MyInvocation|Matches|LASTEXITCODE|global|script|local|private|using|variable|function|alias)$/i
+  /^(PS.*|env|ExecutionContext|HOME|PWD|OutputEncoding|OFS|Maximum\w+Count|Log(Command|Engine|Provider)\w*|FormatEnumerationLimit|input|args|this|_|true|false|null|Error|Host|Profile|ConfirmPreference|WhatIf.*|Debug.*|Verbose.*|Information.*|MyInvocation|Matches|LASTEXITCODE|global|script|local|private|using|variable|function|alias)$/i
 const PREFERENCE = /^(ErrorAction|Progress|Warning)Preference$|^PSNativeCommandUseErrorActionPreference$/i
-const SAFE_ENV = /^(TEMP|TMP|USERPROFILE|LOCALAPPDATA|APPDATA|ProgramFiles|ProgramData|windir|SystemRoot|COMPUTERNAME|OS|PROCESSOR_ARCHITECTURE|NUMBER_OF_PROCESSORS|USERNAME|WSL_UTF8)$/i
+const SAFE_ENV = /^(TEMP|TMP|USERPROFILE|LOCALAPPDATA|APPDATA|ProgramFiles|ProgramData|windir|SystemRoot|COMPUTERNAME|OS|PROCESSOR_ARCHITECTURE|NUMBER_OF_PROCESSORS|USERNAME|PUBLIC|HOMEDRIVE|HOMEPATH|SystemDrive|USERDOMAIN|WSL_UTF8)$/i
 /** 受け手が何であっても、状態を変えないメソッド。 */
 const METHODS =
-  /^(ToString|Trim|TrimEnd|TrimStart|Substring|Split|Contains|StartsWith|EndsWith|ToLower|ToUpper|ToLowerInvariant|ToUpperInvariant|IndexOf|LastIndexOf|PadLeft|PadRight|ContainsKey|GetType|AddDays|AddHours|AddMinutes|AddSeconds|ToUniversalTime|ToLocalTime|GetEnumerator|Equals|CompareTo)$/i
+  /^(ToString|Trim|TrimEnd|TrimStart|Substring|Split|Contains|StartsWith|EndsWith|ToLower|ToUpper|ToLowerInvariant|ToUpperInvariant|IndexOf|LastIndexOf|PadLeft|PadRight|ContainsKey|GetType|AddDays|AddHours|AddMinutes|AddSeconds|AddMonths|AddYears|Subtract|ToShortDateString|ToLongDateString|ToShortTimeString|GetString|GetBytes|GetLength|HasFlag|GetHashCode|ToUniversalTime|ToLocalTime|GetEnumerator|Equals|CompareTo)$/i
 /** 文字列なら状態を変えないメソッド（FileInfo.Replaceなどと区別する）。 */
 const STRING_METHODS = /^(Replace|Insert|Remove|ToCharArray|Normalize)$/i
 const TYPES =
-  /^(int|int32|int64|long|double|decimal|float|string|bool|datetime|timespan|array|pscustomobject|ordered|char|version|regex|void|object|hashtable|uint32|uint64|byte|string\[\]|int\[\]|object\[\]|math|guid|System\.(String|Int32|Int64|Double|DateTime|Math))$/i
+  /^(int|int32|int64|long|double|decimal|float|string|bool|datetime|timespan|array|pscustomobject|ordered|char|version|regex|void|object|hashtable|uint32|uint64|byte|byte\[\]|char\[\]|double\[\]|datetimeoffset|uri|int16|single|bigint|ipaddress|System\.Version|string\[\]|int\[\]|object\[\]|math|guid|System\.(String|Int32|Int64|Double|DateTime|Math))$/i
 /** 中身を読むもの。引数が秘密のファイルではないと分かるときだけ。 */
 const READ_STATIC = /^(System\.)?IO\.File::(ReadAllText|ReadAllLines|ReadAllBytes|ReadLines)$/i
 /** 出力や検証の挙動だけを変える環境変数。 */
-const SETTABLE_ENV = /^(PYTHONUTF8|PYTHONIOENCODING|PYTHONDONTWRITEBYTECODE|PYTHONUNBUFFERED|NO_COLOR|FORCE_COLOR|CI|WSL_UTF8|LANG|LC_ALL|TERM|COLUMNS)$/i
+const SETTABLE_ENV = /^(PYTHONUTF8|PYTHONIOENCODING|PYTHONDONTWRITEBYTECODE|PYTHONUNBUFFERED|NO_COLOR|FORCE_COLOR|CI|OMP_NUM_THREADS|MKL_NUM_THREADS|OPENBLAS_NUM_THREADS|CUDA_VISIBLE_DEVICES|HF_HUB_OFFLINE|TRANSFORMERS_OFFLINE|HF_HUB_DISABLE_TELEMETRY|DO_NOT_TRACK|GIT_TERMINAL_PROMPT|GIT_OPTIONAL_LOCKS|NODE_NO_WARNINGS|PIP_DISABLE_PIP_VERSION_CHECK|PIP_NO_INPUT|RUST_BACKTRACE|DOTNET_CLI_TELEMETRY_OPTOUT|QT_QPA_PLATFORM|MPLBACKEND|PYTHONPATH|NO_PAUSE|\w+_NO_PAUSE|PYTEST_DISABLE_PLUGIN_AUTOLOAD|TOKENIZERS_PARALLELISM|WSL_UTF8|LANG|LC_ALL|TERM|COLUMNS)$/i
 const STATICS: readonly (readonly [RegExp, RegExp])[] = [
   [/^(System\.)?math$/i, /^\w+$/],
   [/^(System\.)?string$/i, /^(Join|IsNullOrEmpty|IsNullOrWhiteSpace|Format|Empty|Concat|Equals|Compare)$/i],
@@ -62,18 +64,29 @@ const STATICS: readonly (readonly [RegExp, RegExp])[] = [
   [/^(System\.)?Environment$/i, /^(NewLine|ProcessorCount|MachineName|OSVersion|Is64BitOperatingSystem)$/i],
   [/^(System\.)?Text\.(RegularExpressions\.)?Regex$|^regex$/i, /^(Match|Matches|IsMatch|Escape|Split|Replace)$/i],
   [/^(System\.)?Text\.Encoding$/i, /^(UTF8|ASCII|Unicode)$/i],
-  [/^(System\.)?timespan$/i, /^From\w+$/i],
+  [/^(System\.)?timespan$/i, /^From\w+$|^Zero$|^Parse$/i],
+  [/^(System\.)?Diagnostics\.Stopwatch$/i, /^(StartNew|GetTimestamp|Frequency)$/i],
+  [/^(System\.)?Convert$/i, /^(ToBase64String|FromBase64String|ToHexString|FromHexString|ToInt\d+|ToUInt\d+|ToString|ToDouble|ToDecimal|ToBoolean)$/i],
+  [/^(System\.)?guid$/i, /^(NewGuid|Empty|Parse)$/i],
+  [/^(System\.)?datetimeoffset$/i, /^(Now|UtcNow|Parse|FromUnixTimeSeconds|FromUnixTimeMilliseconds)$/i],
+  [/^(System\.)?char$/i, /^Is\w+$|^To(Upper|Lower)\w*$/i],
+  [/^(System\.)?IO\.DriveInfo$/i, /^GetDrives$/i],
+  [/^(System\.)?IO\.Path$/i, /^(ChangeExtension|GetPathRoot|IsPathRooted|HasExtension|PathSeparator|GetInvalidFileNameChars)$/i],
+  [/^(System\.)?Environment$/i, /^(GetFolderPath|SystemDirectory|TickCount64?|Version|CurrentDirectory|Is64BitProcess)$/i],
+  [/^(System\.)?Text\.Encoding$/i, /^(Default|Latin1|BigEndianUnicode|UTF32|GetEncoding)$/i],
+  [/^(System\.)?Security\.Cryptography\.(SHA256|SHA1|SHA512|MD5)$/i, /^HashData$/i],
 ]
 const PATH_PROPERTIES = /^(FullName|Path|Name|PSPath|BaseName)$/i
 const BINARY =
-  /^(?:-(?:[ci]?(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains|notcontains|in|notin|replace|split)|and|or|xor|isnot|is|as|f|join|band|bor|bxor|shl|shr)(?![\w-])|\.\.|[+*/%](?!=)|-(?![-=\w]))/i
+  /^(?:-(?:[ci]?(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains|notcontains|in|notin|replace|split)|and|or|xor|isnot|is|as|f|join|band|bor|bxor|shl|shr)(?![\w-])|\.\.|\?\?(?!=)|[+*/%](?!=)|-(?![-=A-Za-z_]))/i
 const UNARY = /^(?:-(?:not|join|split|bnot)(?![\w-])|!|[+-](?=[\d$(]))/i
 const KEYWORDS =
   /^(if|foreach|try|while|switch|for|do|until|function|filter|class|enum|param|dynamicparam|begin|process|end|clean|trap|data|using|workflow|parallel|sequence|inlinescript|configuration|return|exit|break|continue|throw|else|elseif|catch|finally|in|hidden|static|define|var)(?![-\w.\\/])/i
 const ENCODING =
   /^(?:(?:\$OutputEncoding|\[(?:System\.)?Console\]::(?:Output|Input)Encoding)\s*=\s*)+(?:\[(?:System\.)?Text\.UTF8Encoding\]::new\((?:\$false)?\)|\[(?:System\.)?Text\.Encoding\]::UTF8|\(?New-Object (?:System\.)?Text\.UTF8Encoding(?:[ (]\$false\)?)?\)?|\[(?:System\.)?Console\]::OutputEncoding)(?=\s*(?:;|\n|$|\}))/i
 
-type Flags = { path: Set<string>; text: Set<string>; str: Set<string> }
+type Flags = { path: Set<string>; text: Set<string>; str: Set<string>; constant: Set<string> }
+const flags = (): Flags => ({ path: new Set(), text: new Set(), str: new Set(), constant: new Set() })
 
 class Parser {
   readonly #text: string
@@ -81,7 +94,10 @@ class Parser {
   readonly #denied: Flags
   readonly variables = new Map<string, Info>()
   /** 一度でも条件を満たさない代入があった変数。ループの2周目を考え、全体で1つに決める。 */
-  readonly violations: Flags = { path: new Set(), text: new Set(), str: new Set() }
+  readonly violations: Flags = flags()
+  /** 一度だけ、固定の文字列を代入した変数。 */
+  readonly #constants = new Map<string, string>()
+  readonly #functions = new Set<string>()
   #i = 0
   #depth = 0
   commands = 0
@@ -203,6 +219,50 @@ class Parser {
         this.#block()
         return UNKNOWN
       }
+      case "for": {
+        this.#space()
+        this.#expect("(")
+        this.#nested(() => {
+          for (const end of [";", ";", ")"]) {
+            this.#space(true)
+            if (this.#char !== end) this.#statement()
+            this.#space(true)
+            this.#expect(end)
+          }
+        })
+        this.#space(true)
+        this.#block()
+        return UNKNOWN
+      }
+      case "while":
+        this.#condition()
+        this.#block()
+        return UNKNOWN
+      case "do":
+        this.#space(true)
+        this.#block()
+        this.#space(true)
+        if (!this.#take(/^(while|until)(?![\w-])/i)) fail()
+        this.#condition()
+        return UNKNOWN
+      case "function": {
+        this.#space()
+        // 既存のコマンドと紛らわしい名前は認めない。
+        const name = this.#take(/^[A-Za-z][A-Za-z0-9_]*(?![\w:-])/)?.[0] ?? fail()
+        if (this.#check([staticToken(name)], { input: undefined }) || BUILTIN.test(name)) fail()
+        const previous = new Map(this.variables)
+        this.#space(true)
+        if (this.#char === "(") {
+          this.#i++
+          this.#nested(() => this.#parameters())
+          this.#expect(")")
+          this.#space(true)
+        }
+        this.#block()
+        for (const key of this.variables.keys()) if (!previous.has(key)) this.variables.delete(key)
+        this.#functions.add(name.toLowerCase())
+        return UNKNOWN
+      }
       case "try": {
         this.#space(true)
         this.#block()
@@ -231,24 +291,64 @@ class Parser {
       default:
         return fail()
     }
-    const env = this.#take(/^\$env:(\w+)\s*=\s*(?:'[\w.-]*'|"[\w.-]*"|\d+)(?=\s*(?:;|\n|$|\}))/i)
+    // 作業場所の中の、捨ててよいキャッシュの置き場所。
+    if (this.#take(/^\$env:(?:UV_CACHE_DIR|PIP_CACHE_DIR|PYTHONPYCACHEPREFIX|RUFF_CACHE_DIR|MYPY_CACHE_DIR|npm_config_cache|YOLO_CONFIG_DIR|MPLCONFIGDIR|NUMBA_CACHE_DIR)\s*=\s*(?:'\.?[\w-][\w\\/.-]*'|"\$PWD[\\/][\w\\/.-]+")(?=\s*(?:;|\n|$|\}))/i)) return UNKNOWN
+    const env = this.#take(/^\$env:(\w+)\s*=\s*(?:'[\w.-]*'|"(?:\$PWD[\\/])?[\w.-]*"|\d+)(?=\s*(?:;|\n|$|\}))/i)
     if (env) return SETTABLE_ENV.test(env[1] as string) ? UNKNOWN : fail()
-    const assignment = this.#take(/^\$([A-Za-z_]\w*)[ \t]*(=(?!=)|\+=)/)
+    const step = this.#take(/^\$([A-Za-z_]\w*)(?:\+\+|--)/)
+    if (step) {
+      this.#assign(step[1] as string, UNKNOWN)
+      return UNKNOWN
+    }
+    const assignment = this.#take(/^\$([A-Za-z_]\w*)[ \t]*(=(?!=)|[-+*/%]=)/)
     if (assignment) {
       const name = assignment[1] as string
       const start = this.#i
       const info = this.#statement()
+      const fixed = this.#fixed(this.#text.slice(start, this.#i).trim())
       if (PREFERENCE.test(name)) {
         if (!/^\s*('\w+'|"\w+"|\$true|\$false)\s*$/i.test(this.#text.slice(start, this.#i))) fail()
-      } else this.#assign(name, assignment[2] === "=" ? info : UNKNOWN)
+      } else this.#assign(name, assignment[2] === "=" ? info : UNKNOWN, assignment[2] === "=" ? fixed : undefined)
       return UNKNOWN
     }
     return this.#pipeline()
   }
 
-  #assign(name: string, info: Info): void {
+  /** 固定の文字列なら、その値。場所の分かる変数は仮の名前に置き換える。 */
+  #fixed(source: string): string | undefined {
+    const single = /^'([^']*)'$/.exec(source)
+    if (single) return single[1]
+    const double = /^"((?:\$(?:PWD|HOME|PSScriptRoot|env:(?:USERPROFILE|LOCALAPPDATA|APPDATA|ProgramFiles))(?=[\\/]))?[^"$`]*)"$/i.exec(source)
+    if (double) return double[1]?.replace(/^\$[\w:]+/, "v")
+    const joined = /^"\$([A-Za-z_]\w*)([\\/][^"$`]*)"$/.exec(source)
+    return joined && this.#variable(joined[1] as string).path ? `v${joined[2]}` : undefined
+  }
+
+  #parameters(): void {
+    for (;;) {
+      this.#space(true)
+      if (this.#char === ")") return
+      this.#take(/^\[[A-Za-z][\w.]*(?:\[\])?\]\s*/)
+      const name = this.#take(/^\$([A-Za-z_]\w*)/)?.[1] ?? fail()
+      this.#space()
+      if (this.#char === "=") {
+        this.#i++
+        this.#space()
+        this.#operand()
+        this.#space(true)
+      }
+      this.#assign(name, UNKNOWN)
+      if (this.#char !== ",") return
+      this.#i++
+    }
+  }
+
+  #assign(name: string, info: Info, fixed?: string): void {
     if (RESERVED.test(name)) fail()
     const key = name.toLowerCase()
+    const known = this.#constants.get(key)
+    if (fixed === undefined || (known !== undefined && known !== fixed)) this.violations.constant.add(key)
+    else this.#constants.set(key, fixed)
     for (const flag of ["path", "text", "str"] as const) if (!info[flag]) this.violations[flag].add(key)
     this.variables.set(key, info)
   }
@@ -288,7 +388,7 @@ class Parser {
       // 呼び出し演算子は、固定の名前だけ。
       this.#i++
       this.#space()
-      return this.#command(input)
+      return this.#command(input, true)
     }
     const expression =
       /^['"$(@[!]/.test(this.#rest) || /^\d+(\.\d+)?(?![\w.\-\\/:])/.test(this.#rest) || UNARY.test(this.#rest) || this.#rest.startsWith(",")
@@ -514,7 +614,7 @@ class Parser {
       if (member) {
         const name = member[1] as string
         if (this.#char === "(") {
-          if (!METHODS.test(name) && !(info.str && STRING_METHODS.test(name))) fail()
+          if (!METHODS.test(name) && !((info.str || info.text) && STRING_METHODS.test(name))) fail()
           this.#arguments()
           info = /^GetEnumerator$/i.test(name) ? UNKNOWN : { path: false, text: true, str: !/^Split$/i.test(name) }
         } else
@@ -522,7 +622,7 @@ class Parser {
           info = { path: info.path && PATH_PROPERTIES.test(name), text: false, str: false }
       } else if (this.#char === "[") {
         this.#i++
-        this.#nested(() => this.#statements())
+        this.#nested(() => this.#expression())
         this.#expect2("]")
       } else return info
     }
@@ -532,12 +632,29 @@ class Parser {
     this.#expect(char)
   }
 
-  #command(input: Info | undefined): Info {
+  /** 呼び出し演算子に渡した、固定の名前。 */
+  #called(): Token {
+    const name = this.#take(/^\$([A-Za-z_]\w*)(?=\s)/)?.[1]?.toLowerCase()
+    if (name !== undefined) {
+      const value = this.#constants.get(name)
+      if (value === undefined || this.#denied.constant.has(name)) return fail()
+      return { ...staticToken(value), quoted: true }
+    }
+    if (this.#char === '"') {
+      const { value, dynamic, info } = this.#double()
+      // 場所は変数でも、道具の名前は固定のもの。
+      if (dynamic && (!info.path || !/^\u0001[\\/][^\u0001]*[\\/][\w-]+(\.exe)?$/.test(value))) return fail()
+      return { ...staticToken(value.replaceAll("\u0001", "v")), quoted: true }
+    }
+    return this.#argument()
+  }
+
+  #command(input: Info | undefined, called = false): Info {
     const tokens: Token[] = []
     const alias = this.#take(/^[%?](?=[\s{])/)?.[0]
     if (alias) tokens.push(staticToken(alias === "%" ? "foreach-object" : "where-object"))
     else {
-      const head = this.#argument()
+      const head = called ? this.#called() : this.#argument()
       if (head.dynamic) fail()
       tokens.push(head)
     }
@@ -562,6 +679,8 @@ class Parser {
       }
     }
     this.commands++
+    // 中身がすべて安全と分かっている、この中で定義した関数。
+    if (this.#functions.has(tokens[0]?.value.toLowerCase() ?? "") && !tokens[0]?.quoted) return UNKNOWN
     const output = this.#check(tokens, { input: input && { path: input.path, text: input.text } }) ?? fail()
     return { ...output, str: false }
   }
@@ -605,12 +724,15 @@ class Parser {
   }
 }
 
+/** 関数名に使わせない、よく使うコマンド。 */
+const BUILTIN = /^(rm|ri|del|rd|rmdir|erase|cp|copy|mv|move|ren|sc|ac|ni|sp|si|kill|spps|saps|start|iex|icm|curl|wget|git|npm|npx|node|python|py|pwsh|powershell|cmd|bash|sh|ssh|scp|reg|format|diskpart|sls|tee|set|clc|clp|sudo|chmod|chown|dd|ln|touch|docker|gh|uv|pip|opencode|ac|asnp|cat|cd|chdir|clear|clhy|cli|clv|cls|cnsn|compare|copy|cpi|cpp|cvpa|dbp|diff|dir|dnsn|ebp|echo|epal|epcsv|etsn|exsn|fc|fhx|fimo|fl|foreach|ft|fw|gal|gbp|gc|gcb|gci|gcm|gcs|gdr|gerr|ghy|gi|gin|gjb|gl|gm|gmo|gp|gps|gpv|group|gsn|gsv|gtz|gu|gv|h|history|ihy|ii|ipal|ipcsv|ipmo|irm|iwr|kill|ls|man|md|measure|mi|mount|mp|nal|ndr|nmo|nsn|nv|ogv|oh|popd|ps|pushd|pwd|r|rbp|rcjb|rcsn|rdr|rjb|rmo|rni|rnp|rp|rsn|rv|rvpa|sajb|sal|sasv|sbp|select|set|shcm|sl|sleep|sort|spjb|spsv|stz|sv|tnc|type|where|write|wjb|icim|gcim|scb|clc)$/i
+
 const staticToken = (value: string): Token => ({ value, glob: false, quoted: false, dynamic: false, path: true })
 
 export function checkPowerShell(text: string, check: CommandCheck): boolean {
   const source = text.replaceAll("\r\n", "\n")
   if (isConfusing(source) || /#requires\b/i.test(source)) return false
-  let denied: Flags = { path: new Set(), text: new Set(), str: new Set() }
+  let denied: Flags = flags()
   for (let round = 0; round < 4; round++) {
     const parser = new Parser(source, check, denied)
     try {
@@ -621,7 +743,7 @@ export function checkPowerShell(text: string, check: CommandCheck): boolean {
     }
     if (parser.commands === 0 && source.trim().replace(/;/g, "") === "") return false
     const { violations } = parser
-    const settled = (["path", "text", "str"] as const).every((flag) =>
+    const settled = (["path", "text", "str", CONSTANT] as const).every((flag) =>
       [...violations[flag]].every((name) => denied[flag].has(name)),
     )
     if (settled) return true

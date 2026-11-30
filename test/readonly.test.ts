@@ -44,8 +44,8 @@ const UNSAFE = [
   "git diff --output=a", "git diff --outp=a", "git diff --ext-diff", "git -c core.pager=sh log", "git checkout .", "git branch -D x",
   "git branch new", "git tag v1", "git remote add a b", "git stash", "git config user.name x", "git config core.hooksPath x",
   "git grep -Osh x", "git log --textconv", "git diff *",
-  "npm install", "npm run deploy", "npm test -- --x", "npm run build --prefix a", "node a.js", "node -e 1", "python -c 1", "sls deploy", "date -s x", "hostname x", "ps auxe", "ps e",
-  "bash -c ls", "pwsh -Command ls", "ssh host ls", "curl https://example.com", "wsl ls", "env", "printenv", "set", "eval ls", "source a",
+  "npm run deploy", "npm test -- --x", "npm run build --prefix ../a", "node a.js", "node -e 1", "python -c 1", "sls deploy", "date -s x", "hostname x", "ps auxe", "ps e",
+  "bash -c ls", "pwsh -Command ls", "ssh host ls", "curl -o x https://example.com", "wsl ls", "env", "printenv", "set", "eval ls", "source a",
   "sudo ls", "ls=1", "FOO=1 ls", "\\ls", "./ls", ". ./a", "Invoke-Expression ls", "iex ls", "file -C",
   "Get-CimInstance Win32_Process -ComputerName x", "Get-Process --% x",
   "nvidia-smi -pm 1", "command ls", "Get-ChildItem -OutVariable:(rm a)",
@@ -93,7 +93,7 @@ const POWERSHELL_MORE_SAFE = [
 
 const POWERSHELL_MORE_UNSAFE = [
   "if (Remove-Item a) { 1 }", "if ($true) { Remove-Item a }", "foreach ($x in (rm a)) { 1 }", "foreach ($x in 1) { rm a }", "try { rm a } catch { 1 }", "try { 1 } catch { rm a }",
-  "while ($true) { ls }", "for ($i=0;$i -lt 1;$i++) { rm a }", "switch (1) { 1 { rm a } }", "function ls { rm a }; ls", "filter x { rm a }", "param($x = (rm a)) 1", "& { rm a }", "& $x", "& (gcm rm) a", ". { rm a }",
+  "while ($true) { rm a }", "for ($i=0;$i -lt 1;$i++) { rm a }", "switch (1) { 1 { rm a } }", "function ls { rm a }; ls", "filter x { rm a }", "param($x = (rm a)) 1", "& { rm a }", "& $x", "& (gcm rm) a", ". { rm a }",
   "\"$(rm a)\"", "\"a$(if (1) { rm a })\"", "@{a=(rm a)}", "@(rm a)", "(rm a)", "$(rm a)", "[string](rm a)", "-join (rm a)", "1 + (rm a)", "'a'.Replace((rm a),'b')", "$x[(rm a)]", "[math]::Round((rm a))",
   "Select-Object @{n='x';e={rm a}}", "ls | Sort-Object { rm $_ }", "ls | % { rm $_ }", "ls | ? { rm $_ }", "ls | % Delete", "ls | % -MemberName Delete", "ls | ForEach-Object -Parallel { rm a }", "Measure-Command { rm a }",
   "$h=@{a=(Get-Item a)}; $h.a.Replace('b','c')", "$h=@{Name=(Get-Item a)}; $h.Name.Replace('b','c')", "(Get-Item a).Replace('b','c')", "(Get-Item a).Delete()", "(Get-Item a).MoveTo('b')", "(Get-Process x).Kill()", "$x.Where{ rm a }", "$x.ForEach({ rm a })",
@@ -103,7 +103,7 @@ const POWERSHELL_MORE_UNSAFE = [
   "Get-Item ('en'+'v:KEY')", "Get-ChildItem ('en'+'v:')", "Get-Item \"en$('v'):\"", "$p='en'+'v:'; Get-ChildItem $p", "Get-Content (\"{0}{1}\" -f '.e','nv')", "Get-Content \".e`nv\"", "Get-Content \"`.env\"", "$p=-join('.e','nv'); gc $p", "gc ('.en','v' -join '')", "$a='.e'; gc \"$a$('nv')\"", "$a='.e'; $b='nv'; gc \"$a$b\"",
   "foreach ($i in 1..2) { gc $p; $p = '.e'+'nv' }", "$p='a.md'; foreach ($i in 1..2) { gc $p; $p = '.e'+'nv' }", "$p='a.md'; $p += 'x'; gc $p", "gci -Force | % { gc $_ }", "gci -Force | % { gc $_.FullName }", "(gci -Force).FullName | gc", "gci -Force | % FullName | gc", "Get-ChildItem -Filter *.json -Recurse | gc", "gc *.json", "gc '*nv'", "gc ?env", "gc [.]env", "gc .\\*", "gc '*'", "Select-String KEY *", "Select-String -Pattern KEY -Path *", "Select-String -Path '*' KEY", "gci -Force | Select-String KEY", "Write-Output (gci -Force) | Select-String KEY", "Get-ChildItem site.d | gc",
   "cd ('.ss'+'h'); gc config", "cd '.ss*'; gc config", "Set-Location $x", "Test-Path ('\\'+'\\evil\\x')", "$a='\\evil\\s'; gc \"\\$a\\x\"", "$a=''; $b='\\evil\\s'; gc \"$a\\$b\"", "gc FileSystem::\\\\host\\x", "Get-ChildItem \\\\host\\x", "Get-CimInstance X -ComputerName y", "Get-Process -Comp y",
-  "echo a > b", "'a' > b", "ls 2> b", "ls 3>&1 > b", "ls *> b", "ls &", "ls & rm a", "ls --% & rm", "@args", "ls @x", "ls `\nrm a; rm b", "#requires -Modules X\nls", "<# #> rm a", "$x = @'\na\n'@", "ls; & 'C:\\x\\a.exe'", ".\\a.ps1", "a.ps1", "C:\\x\\a.exe", "& .\\a.cmd", "cmd /c dir", "pwsh -c ls", "python a.py", ".\\venv\\Scripts\\python.exe a.py", ".\\venv\\Scripts\\python.exe -c 1", "*\\python.exe -m pytest",
+  "echo a > b", "'a' > b", "ls 2> b", "ls 3>&1 > b", "ls *> b", "ls &", "ls & rm a", "ls --% & rm", "@args", "ls @x", "ls `\nrm a; rm b", "#requires -Modules X\nls", "<# #> rm a", "$x = @'\na\n'@", "ls; & 'C:\\x\\a.exe'", ".\\a.ps1", "a.ps1", "C:\\x\\a.exe", "& .\\a.cmd", "cmd /c del a", "pwsh -c ls", "python a.py", ".\\venv\\Scripts\\python.exe a.py", ".\\venv\\Scripts\\python.exe -c 1", "*\\python.exe -m pytest",
   "npm run deploy", "npx cowsay", "npx --yes tsc --noEmit", "node a.js", "node --test a.js", "pytest --basetemp=x", "python -m pytest -p evil", "go test -exec sh", "cargo test --config x", "git commit --amend -m x", "git commit --no-verify -m x", "git add -f x", "git checkout main", "git switch main", "git fetch ext::sh", "git push", "gh api repos/a/b -X DELETE", "gh api repos/a/b -f x=1", "gh api graphql -f query=x", "gh pr merge 1", "gh pr list --json a --jq env", "gh auth token", "opencode api post /api/x", "opencode api get /api/credential", "ss -K", "docker run x", "docker inspect x", "reg add HKCU\\x", "sc stop x", "New-Item a.txt", "New-Item -ItemType SymbolicLink a", "New-Item -ItemType Directory .git\\hooks", "mkdir .git/hooks", "pip list --log x", "npm view x --registry=http://evil", "jq -n env a", "python -m json.tool a b",
   "ssh Mac 'npm test'", "ssh Mac 'git commit -m x'", "ssh -o ProxyCommand=x Mac 'ls'; ls", "ssh Mac $x", "ssh Mac \"$x\"",
 ]

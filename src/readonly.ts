@@ -1,4 +1,4 @@
-import { CONTENT_READER, FILE_LISTER, isNarrow, isSafeCommand, NEEDS_PATH } from "./commands.ts"
+import { CONTENT_READER, FILE_LISTER, isNarrow, isSafeCommand, NEEDS_PATH, VARIABLE_OUTPUT } from "./commands.ts"
 import { parsePosix, type Token } from "./parse.ts"
 import { checkPowerShell, type CommandCheck } from "./powershell.ts"
 
@@ -27,14 +27,19 @@ function checkCommand(tokens: readonly Token[], allowed: ReadonlySet<string>): b
   // 保護するファイルを、許可済みのコマンド（mkdir・git add等）の対象にしない。
   const name = tokens[0]?.value.toLowerCase() ?? ""
   if (/^(mkdir|new-item)$/.test(name) && tokens.slice(1).some(({ value }) => isProtectedPath(value))) return false
-  if (name === "ssh") return isSafeSsh(tokens.slice(1))
-  if (tokens.every(({ dynamic }) => !dynamic) && allowed.has(normalize(tokens.map(({ value }) => value).join(" ")))) return true
+  if (name === "ssh" && tokens.length > 2) return isSafeSsh(tokens.slice(1))
+  if (/^(pwsh|powershell)(\.exe)?$/.test(name) && tokens.length > 2) return isSafeNested(tokens.slice(1), allowed)
+  if (/^cmd(\.exe)?$/.test(name)) return isSafeCmd(tokens.slice(1), allowed)
+  if (tokens.every(({ dynamic }) => !dynamic) && isRegistered(tokens, allowed)) return true
   return isSafeCommand(tokens)
 }
 
 const powershellCheck =
   (allowed: ReadonlySet<string>): CommandCheck =>
-  (tokens, { input }) => {
+  (original, { input }) => {
+    // 同名の外部コマンド（serverless）と紛れないよう、パイプの中だけ Select-String とみなす。
+    const tokens = input && original[0]?.value.toLowerCase() === "sls" ? [{ ...original[0], value: "select-string" }, ...original.slice(1)] : original
+    if (tokens.some(({ value, quoted, dynamic }) => !quoted && !dynamic && VARIABLE_OUTPUT.test(value))) return undefined
     if (!checkCommand(tokens, allowed)) return undefined
     const [head, ...args] = tokens
     const name = head?.value ?? ""
@@ -43,12 +48,13 @@ const powershellCheck =
       if (args.some(({ dynamic, path, value }) => dynamic && !path && value !== "{block}")) return undefined
       // 文字列の入力を読むのは、検索など入力そのものを扱うものだけ。
       // 外部コマンドには、ファイルではなく表示用の文字列が渡る。
-      if (input && !input.path && !/^(head|tail|findstr)$/i.test(name) && !(input.text && !/^(get-content|gc|cat|type|get-filehash)$/i.test(name))) return undefined
+      if (input && !input.path && !/^(head|tail|findstr)$/i.test(name) && !(input.text && !/^(get-content|gc|cat|type|get-filehash|import-csv)$/i.test(name))) return undefined
       return { path: false, text: true }
     }
     if (NEEDS_PATH.test(name) && (args.some(({ dynamic, path, value }) => dynamic && !path && !/^\$(true|false|null)$/i.test(value)) || (input && !input.path)))
       return undefined
-    if (FILE_LISTER.test(name)) return { path: isNarrowList(args), text: false }
+    // フォルダだけの一覧は、その下を一覧するのに使える（中身を読むときは拡張子の絞り込みを見る）。
+    if (FILE_LISTER.test(name)) return { path: isNarrowList(args) || args.some(({ value, quoted, dynamic }) => !quoted && !dynamic && /^-Directory$/i.test(value)), text: false }
     if (/^(join-path|resolve-path)$/i.test(name)) return { path: args.every(({ path }) => path), text: false }
     if (/^(where-object|where|sort-object|sort)$/i.test(name) || (/^(select-object|select)$/i.test(name) && args.every(({ value }) => /^(-(First|Last|Skip|Unique)|\d+)$/i.test(value))))
       return input ?? { path: false, text: false }
@@ -58,7 +64,7 @@ const powershellCheck =
   }
 
 /** 接続先の端末でも意味が変わらない、読み取りだけを通す。 */
-const REMOTE_DENIED = /\b(npm|npx|pnpm|node|python3?|pytest|cargo|go|dotnet|uv|git\s+(-C\s+\S+\s+)?(add|commit|switch|checkout|fetch)|mkdir)\b/i
+const REMOTE_DENIED = /\b(npm|npx|pnpm|yarn|bun|deno|node|python3?|pytest|ruff|black|isort|prettier|cargo|go|dotnet|uvx?|make|mvn|gradlew?|terraform|adb|sqlite3|curl|git\s+(-C\s+\S+\s+)?(add|commit|switch|checkout|fetch|init|pull)|mkdir)\b|(?:^|[;|&]\s*)\S+\.(cmd|bat|ps1|sh|py)\b/i
 
 /** 別名ホストで、安全なコマンドだけを実行するもの。接続方法を変えるオプションは認めない。 */
 function isSafeSsh(args: readonly Token[]): boolean {
@@ -69,8 +75,45 @@ function isSafeSsh(args: readonly Token[]): boolean {
   if (!/^[A-Za-z][\w-]*$/.test(host.value)) return false
   // 接続先の既定のシェルが不明なので、引用符と区切りが混ざるものは解釈が分かれる。
   const inner = command.value
+  // 二重引用符の中は、どのシェルでも同じ意味になる文字だけ。
+  const remote = /^(?:powershell|pwsh)(?:\.exe)?(?: -(?:NoProfile|NonInteractive|NoLogo))* -(?:Command|c) "([^"$`%^&<>!]+)"$/i.exec(inner)
+  if (remote) return !/\\(?![\w .-])/.test(remote[1] as string) && !REMOTE_DENIED.test(remote[1] as string) && isSafeShell(remote[1] as string, "powershell")
   if ((/['"]/.test(inner) && /[|&<>^%;]/.test(inner)) || REMOTE_DENIED.test(inner)) return false
   return isSafeShell(inner, "posix")
+}
+
+/** 固定の文字列で渡した、入れ子のPowerShell。 */
+function isSafeNested(args: readonly Token[], allowed: ReadonlySet<string>): boolean {
+  let rest = args
+  for (;;) {
+    if (/^-(NoProfile|NoLogo|NonInteractive)$/i.test(rest[0]?.value ?? "")) rest = rest.slice(1)
+    else if (/^-ExecutionPolicy$/i.test(rest[0]?.value ?? "") && /^(Bypass|RemoteSigned)$/i.test(rest[1]?.value ?? "")) rest = rest.slice(2)
+    else break
+  }
+  const [flag, script] = rest
+  if (!flag || !script || rest.length !== 2 || !/^-(Command|c)$/i.test(flag.value) || !script.quoted || script.dynamic) return false
+  // 二重引用符は、起動時の受け渡しで外れることがある。
+  return !script.value.includes('"') && isSafeShell(script.value, "powershell", [...allowed])
+}
+
+/** `cmd /c` で、記号を含まない読み取り。 */
+function isSafeCmd(args: readonly Token[], allowed: ReadonlySet<string>): boolean {
+  const [flag, ...rest] = args
+  if (!flag || !/^\/[cd]$/i.test(flag.value) || rest.length === 0 || rest.some(({ dynamic }) => dynamic)) return false
+  const inner = rest.map(({ value }) => value).join(" ")
+  if (!/^[\w.:\\/ -]+$/.test(inner)) return false
+  const tokens: Token[] = inner.split(/ +/).map((value) => ({ value, glob: false, quoted: false, dynamic: false, path: true }))
+  if (isRegistered(tokens, allowed)) return true
+  return /^(dir|ver|vol|type|where|tree|chcp|fc|whoami|hostname|tasklist|ipconfig)$/i.test(tokens[0]?.value ?? "") && (/^(dir|tree|fc)$/i.test(tokens[0]?.value ?? "") || isSafeCommand(tokens))
+}
+
+/** 設定の safeCommands と一致するか。末尾の ` *` は、記号を含まない任意の引数を表す。 */
+function isRegistered(tokens: readonly Token[], allowed: ReadonlySet<string>): boolean {
+  const values = tokens.map(({ value }) => value)
+  if (allowed.has(normalize(values.join(" ")))) return true
+  for (let count = Math.min(values.length, 8); count > 0; count--)
+    if (allowed.has(normalize(`${values.slice(0, count).join(" ")} *`)) && values.slice(count).every((value) => !/[&|<>^%!"`;$\n]/.test(value))) return true
+  return false
 }
 
 const normalize = (text: string) => text.trim().replace(/\s+/g, " ").replaceAll("/", "\\").toLowerCase()
