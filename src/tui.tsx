@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { Plugin } from "@opencode/plugin/tui"
+import type { Plugin } from "@opencode/plugin/tui"
 import type { BoxRenderable } from "@opentui/core"
 import { createSignal, onCleanup, onMount, Show } from "solid-js"
 import { STATUS_RPC, type Status } from "./status.ts"
@@ -8,7 +8,7 @@ import { EMPTY, fit, GRAY_STRENGTH, render, tint, update, type Board, type Tone,
 const TICK_MS = 100
 
 /** CLIの入力欄の下、パス名の上に、審査の状態を1行で出す。 */
-export default Plugin.define({
+const plugin: Plugin.Definition = {
   id: "opencode-safety-plugin.tui",
   setup(context) {
     const [boards, setBoards] = createSignal<Readonly<Record<string, Board>>>({})
@@ -27,13 +27,27 @@ export default Plugin.define({
       setBoards((all) => ({ ...all, [root]: update(all[root] ?? EMPTY, status, Date.now()) }))
     })
 
+    // 表示の失敗でCLIを止めない。色を読めないテーマや版では、色を付けずに出す。
+    const safely = <T,>(read: () => T): T | undefined => {
+      try {
+        return read()
+      } catch {
+        return undefined
+      }
+    }
+    const toneColor = (tone: Tone) =>
+      safely(() => (tone === "info" ? context.theme.text.base : context.theme.text.feedback[tone].base))
     const background = (tone: Tone) =>
-      tint(
-        tone === "info" ? context.theme.text.muted : context.theme.text.feedback[tone].base,
-        context.theme.background.base,
-        context.themeMode,
-        tone === "info" ? GRAY_STRENGTH : undefined,
+      safely(() =>
+        tint(
+          tone === "info" ? context.theme.text.muted : context.theme.text.feedback[tone].base,
+          context.theme.background.base,
+          context.themeMode,
+          tone === "info" ? GRAY_STRENGTH : undefined,
+        ),
       )
+    const paint = <K extends string, V>(name: K, value: V | undefined) =>
+      (value === undefined ? {} : { [name]: value }) as { [key in K]?: V }
 
     /** 入力欄の縦線の色。エージェントで変わるため、すぐ上の枠から読む。読めなければ線を描かない。 */
     const edgeColor = (line: BoxRenderable | undefined) => {
@@ -87,19 +101,13 @@ export default Plugin.define({
             gap={2}
             paddingLeft={1}
             paddingRight={2}
-            backgroundColor={background(props.view.tone)}
+            {...paint("backgroundColor", background(props.view.tone))}
           >
-            <text
-              fg={
-                props.view.tone === "info" ? context.theme.text.base : context.theme.text.feedback[props.view.tone].base
-              }
-              wrapMode="none"
-              flexShrink={0}
-            >
+            <text {...paint("fg", toneColor(props.view.tone))} wrapMode="none" flexShrink={0}>
               {fit(props.view.label, Math.floor(width() * 0.55))}
             </text>
             <text
-              fg={context.theme.text.base}
+              {...paint("fg", toneColor("info"))}
               wrapMode="none"
               truncate
               flexGrow={1}
@@ -109,7 +117,14 @@ export default Plugin.define({
             >
               {props.view.command}
             </text>
-            <text fg={context.theme.text.muted} wrapMode="none" flexShrink={0}>
+            <text
+              {...paint(
+                "fg",
+                safely(() => context.theme.text.muted),
+              )}
+              wrapMode="none"
+              flexShrink={0}
+            >
               {props.view.summary}
             </text>
           </box>
@@ -141,4 +156,6 @@ export default Plugin.define({
       remove()
     }
   },
-})
+}
+
+export default plugin

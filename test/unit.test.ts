@@ -328,6 +328,106 @@ test("呼び出し: モデル一覧の準備前なら制限時間まで再試行
   assert.equal(others, 1)
 })
 
+test("呼び出し: 混雑と一時的な障害は1回だけ再試行する", async () => {
+  const [evidence] = buildEvidence(shell("make"), [])
+  assert.ok(evidence)
+  const options = { model: { providerID: "p", id: "m" }, timeoutMs: 1000, retryDelayMs: 1 }
+  for (const failure of [
+    { status: 429 },
+    { status: 503 },
+    { message: "Too many requests" },
+    { message: "ECONNRESET" },
+  ]) {
+    let count = 0
+    const once: DecisionApi = async (input, extra) => {
+      if (++count === 1) throw Object.assign(new Error("x"), failure)
+      return answering({})(input, extra)
+    }
+    await askModel(once, evidence, options)
+    assert.equal(count, 2, JSON.stringify(failure))
+    count = 0
+    const always: DecisionApi = async () => {
+      count++
+      throw Object.assign(new Error("x"), failure)
+    }
+    await assert.rejects(askModel(always, evidence, options))
+    assert.equal(count, 2, JSON.stringify(failure))
+  }
+})
+
+test("呼び出し: 無応答なら途中でもう1つ要求し、先の答えを使って残りを止める", async () => {
+  const [evidence] = buildEvidence(shell("make"), [])
+  assert.ok(evidence)
+  const signals: AbortSignal[] = []
+  const api: DecisionApi = async (input, extra) => {
+    signals.push(extra.signal)
+    return signals.length === 1 ? new Promise(() => {}) : answering({})(input, extra)
+  }
+  await askModel(api, evidence, { model: { providerID: "p", id: "m" }, timeoutMs: 400 })
+  assert.equal(signals.length, 2)
+  assert.ok(signals.every((signal) => signal.aborted))
+  // 答えが間に合えば、2つ目は出さない。
+  let count = 0
+  await askModel(
+    async (input, extra) => {
+      count++
+      return answering({})(input, extra)
+    },
+    evidence,
+    { model: { providerID: "p", id: "m" }, timeoutMs: 100 },
+  )
+  await new Promise((resolve) => setTimeout(resolve, 120))
+  assert.equal(count, 1)
+})
+
+test("審査: 会話を取得できないままでも、制限時間で確認に回る", async () => {
+  for (const sessions of [
+    { get: () => new Promise<never>(() => {}), messages: async () => [] },
+    { get: async () => ({}), messages: () => new Promise<never>(() => {}) },
+  ]) {
+    const start = performance.now()
+    const verdict = await review({ ...deps(answering({}), 100), sessions }, "s", shell("make"))
+    assert.deepEqual([verdict.effect, verdict.source], ["ask", "failure"])
+    assert.match(verdict.reason, /会話を取得できません/)
+    assert.ok(performance.now() - start < 1000)
+  }
+})
+
+test("審査: 時間切れの理由に、直前の失敗を含める", async () => {
+  const missing: DecisionApi = async () => {
+    throw new Error("Model not found: p/m")
+  }
+  assert.match((await review(deps(missing, 100), "s", shell("make"))).reason, /時間切れ.*Model not found/)
+})
+
+test("審査: 例外でない失敗や極端に長い操作でも、すぐに終わる", async () => {
+  for (const value of [undefined, null, "x", {}, 1]) {
+    const verdict = await review(
+      deps(() => Promise.reject(value)),
+      "s",
+      shell("make"),
+    )
+    assert.equal(verdict.effect, "ask")
+  }
+  const start = performance.now()
+  for (const text of ["rm -r ", "a@", "token=", '"', "("])
+    assert.equal((await review(deps(answering({})), "s", shell(text.repeat(2_000_000)))).effect, "deny")
+  assert.ok(performance.now() - start < 2000)
+})
+
+test("対象: サーバー名によらず、シェル相当のMCPを対象にする", () => {
+  for (const action of [
+    "my-server_bash",
+    "ssh_exec",
+    "desktop-commander_execute_command",
+    "iterm_run_terminal_cmd",
+    "x_PowerShell",
+  ])
+    assert.ok(matchesAction(DEFAULT_ACTIONS, action), action)
+  for (const action of ["github_create_issue", "docs_search", "unityMCP_manage_script", "read"])
+    assert.ok(!matchesAction(DEFAULT_ACTIONS, action), action)
+})
+
 test("合成: denyは緩めず、askの許可は設定に従う", () => {
   const allow = { effect: "allow", reason: "", source: "model" } as const
   assert.equal(combine("deny", allow, true), "deny")

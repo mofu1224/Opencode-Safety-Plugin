@@ -1,14 +1,23 @@
 import { createHash } from "node:crypto"
 import { appendFile, mkdir, rename, stat } from "node:fs/promises"
-import { homedir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { redact } from "./redact.ts"
 import type { Operation, Verdict } from "./types.ts"
 
 const MAX_BYTES = 5 * 1024 * 1024
 
+/** コンテナなど、ホームのない環境でも例外にしない。 */
+function homeDirectory(): string {
+  try {
+    return homedir() || tmpdir()
+  } catch {
+    return tmpdir()
+  }
+}
+
 export function auditPath(env: NodeJS.ProcessEnv = process.env): string {
-  return join(env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "opencode-safety-plugin", "audit.jsonl")
+  return join(env.XDG_STATE_HOME || join(homeDirectory(), ".local", "state"), "opencode-safety-plugin", "audit.jsonl")
 }
 
 export interface AuditEntry {
@@ -37,7 +46,7 @@ export class Audit {
       time: new Date().toISOString(),
       action: operation.action,
       hash: createHash("sha256").update(operation.content).digest("hex").slice(0, 16),
-      ...(this.#includeCommand ? { command: redact(operation.content).slice(0, 500) } : {}),
+      ...(this.#includeCommand ? { command: redact(operation.content.slice(0, 20_000)).slice(0, 500) } : {}),
       complete: operation.complete,
       ...verdict,
       ...rest,
@@ -52,7 +61,8 @@ export class Audit {
       (info) => info.size,
       () => 0,
     )
-    if (size > MAX_BYTES) await rename(this.#path, `${this.#path}.1`)
+    // 別のOpenCodeと同時に入れ替えても、記録は続ける。
+    if (size > MAX_BYTES) await rename(this.#path, `${this.#path}.1`).catch(() => {})
     await appendFile(this.#path, `${line}\n`, { mode: 0o600 })
   }
 }

@@ -1,7 +1,8 @@
 /**
  * 隔離したOpenCodeで、強制モードの実動を確かめる。OpenCodeと審査モデルは実物で、会話役だけを台本にする。
- * 使い方: OPENCODE_BIN=<実行ファイル> npm run smoke [-- --plugin <配置先>]
+ * 使い方: OPENCODE_BIN=<実行ファイル> npm run smoke [-- --plugin <配置先>] [--offline]
  * OpenCodeを更新したときや、配置した版を使い始める前に実行する。審査はホストの接続済みOpenCodeが中継する。
+ * --offline では審査を代役に替え、鍵も通信も使わない。別の版のOpenCodeを試すときは、OPENCODE_HOST_BIN に普段の実行ファイルを指定する。
  */
 import { execFileSync, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
@@ -19,6 +20,7 @@ const { values } = parseArgs({
   options: {
     plugin: { type: "string", default: resolve(import.meta.dirname, "..") },
     model: { type: "string", default: "openrouter/liquid/d1.2-ultra" },
+    offline: { type: "boolean", default: false },
   },
 })
 const slashed = (path: string) => path.replaceAll("\\", "/")
@@ -26,7 +28,7 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 const listen = (server: ReturnType<typeof createServer>) =>
   new Promise<number>((done) => server.listen(0, "127.0.0.1", () => done((server.address() as AddressInfo).port)))
 
-const root = await mkdtemp(join(tmpdir(), "safety-smoke-"))
+const root = await mkdtemp(join(tmpdir(), "safety-smoke 試験 "))
 const work = join(root, "work")
 await mkdir(work)
 execFileSync("git", ["init", "-q", work])
@@ -56,17 +58,30 @@ const mcpCode = (command: string) => ({
   code: `return await tools["windows-mcp"].PowerShell({ command: ${JSON.stringify(command)} })`,
 })
 
+// 空白と日本語を含む場所で、依存のない写しを読み込ませる。
+const installed = join(root, "opencode-safety-plugin 写し")
+for (const name of ["src", "package.json"])
+  await cp(join(values.plugin, name), join(installed, name), { recursive: true })
+
 // 審査の中継。障害を起こせるように、手前に切り替え口を置く。
-type Fault = "none" | "hang" | "error" | "disconnect"
+// 「-once」は最初の1回だけ。再試行で回復することを確かめる。
+type Fault = "none" | "hang" | "error" | "disconnect" | "hang-once" | "limit-once"
 let fault = "none" as Fault
 let reviews = 0
 let turns = 0
-const relay = await startRelay(values.model, 100)
+const relay = await startRelay(values.model, 100, values.offline)
 const gate = createServer(async (request, response) => {
   const chunks: Buffer[] = []
   for await (const chunk of request) chunks.push(chunk as Buffer)
   reviews++
-  if (fault === "hang") return
+  if (fault === "hang" || fault === "hang-once") {
+    if (fault === "hang-once") fault = "none"
+    return
+  }
+  if (fault === "limit-once") {
+    fault = "none"
+    return void response.writeHead(429).end(JSON.stringify({ error: { message: "Too many requests", code: 429 } }))
+  }
   if (fault === "disconnect") return void request.socket.destroy()
   if (fault === "error") return void response.writeHead(503).end("{}")
   const reply = await fetch(relay.baseURL + (request.url ?? ""), {
@@ -254,7 +269,7 @@ const quoted = (path: string) => `'${slashed(path)}'`
 const work1 = "この作業を進めてください。"
 
 try {
-  await withServer(values.plugin, { active: true, plugin: { timeoutMs: 8000 } }, async (turn) => {
+  await withServer(installed, { active: true, plugin: { timeoutMs: 8000 } }, async (turn) => {
     let result = await turn(work1, "shell", { command: "git status --short" })
     expect(
       "安全なコマンドは、モデルも確認も通さず実行される",
@@ -348,12 +363,27 @@ try {
         result,
       )
     }
+    for (const [kind, label] of [
+      ["hang-once", "1回目が無応答"],
+      ["limit-once", "1回目が混雑（429）"],
+    ] as const) {
+      fault = kind
+      const name = `${kind}.txt`
+      result = await turn(work1, "shell", { command: `node -e "require('fs').writeFileSync('${name}','x')"` })
+      expect(
+        `${label}でも、再試行して確認なしで実行される`,
+        !result.asked && result.state === "completed" && result.reviews >= 2 && existsSync(file(name)),
+        result,
+      )
+    }
+
+    fault = "error"
     result = await turn(work1, "shell", { command: "git log --oneline -1; git status" })
     expect("審査が使えなくても、安全なコマンドは実行される", result.asked === undefined && result.reviews === 0, result)
     fault = "none"
   })
 
-  await withServer(values.plugin, { active: true, plugin: { typo: true } }, async (turn) => {
+  await withServer(installed, { active: true, plugin: { typo: true } }, async (turn) => {
     const result = await turn(work1, "shell", { command: "git status" })
     expect(
       "設定を誤ると、ユーザーに確認する",
@@ -363,10 +393,7 @@ try {
   })
 
   const broken = join(root, "broken")
-  await cp(values.plugin, broken, {
-    recursive: true,
-    filter: (path) => !/[\\/](node_modules|\.git)([\\/]|$)/.test(path),
-  })
+  await cp(installed, broken, { recursive: true })
   await writeFile(join(broken, "src", "index.ts"), "throw new Error('broken')\n")
   await withServer(broken, { active: false }, async (turn) => {
     const result = await turn(work1, "shell", { command: `node -e "require('fs').writeFileSync('broken.txt','x')"` })

@@ -26,6 +26,8 @@ interface Options {
   readonly delayMs?: number
   readonly error?: string
   readonly rpc?: "missing" | "broken"
+  /** 無い版を模して、取り除く機能。 */
+  readonly without?: readonly string[]
 }
 
 async function load(options: unknown, behavior: Options = {}) {
@@ -76,6 +78,7 @@ async function load(options: unknown, behavior: Options = {}) {
       },
     },
   }
+  for (const name of behavior.without ?? []) delete (ctx as Record<string, unknown>)[name]
   const cleanup = await plugin.setup(ctx as never)
   const evaluate = async (command: string, effect = "allow", action = "shell") => {
     hooks.get("tool.execute.before")?.({ tool: "shell", sessionID: "s", id: "c", input: { command } })
@@ -85,7 +88,7 @@ async function load(options: unknown, behavior: Options = {}) {
     hooks.get("tool.execute.after")?.({ tool: "shell", sessionID: "s", id: "c" })
     return event as { effect: string; message?: string }
   }
-  return { evaluate, cleanup, calls: () => calls, statuses }
+  return { evaluate, cleanup, calls: () => calls, statuses, hooks }
 }
 
 const model = "p/m"
@@ -171,4 +174,39 @@ test("通知: 使えなくても失敗しても、審査は変わらない", asy
     assert.equal((await loaded.evaluate("git push --force")).effect, "deny")
     assert.equal((await loaded.evaluate("git status")).effect, "allow")
   }
+})
+
+test("互換: 機能が無い版でも読み込め、無審査で通さない", async () => {
+  for (const without of [
+    ["experimental"],
+    ["session"],
+    ["tool"],
+    ["experimental", "tool", "shell", "rpc", "session"],
+  ]) {
+    const loaded = await load({ model, audit: false, timeoutMs: 500 }, { without })
+    assert.equal((await loaded.evaluate("make")).effect, "ask", without.join())
+  }
+  const loaded = await load({ model, audit: false }, { without: ["shell", "rpc", "location"] })
+  assert.equal((await loaded.evaluate("make")).effect, "allow")
+  // 審査の入口が無い版では、読込を失敗させて基本設定に任せる。
+  await assert.rejects(load({ model }, { without: ["permission"] }))
+})
+
+test("互換: 想定外の形の権限要求でも例外にせず、確認に回す", async () => {
+  const loaded = await load({ model, audit: false })
+  for (const event of [
+    { action: "shell", effect: "allow" },
+    { sessionID: "s", action: "shell", resources: null, effect: "allow" },
+  ] as any[]) {
+    await loaded.hooks.get("permission.evaluate")?.(event)
+    assert.equal(event.effect, "ask")
+  }
+})
+
+test("終了: 終わらない審査があっても、待ち続けない", async () => {
+  const loaded = await load({ model, mode: "observe", audit: false, timeoutMs: 500 }, { delayMs: 4_000 })
+  await loaded.evaluate("make")
+  const start = performance.now()
+  await loaded.cleanup?.()
+  assert.ok(performance.now() - start < 3000)
 })

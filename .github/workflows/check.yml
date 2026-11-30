@@ -1,0 +1,31 @@
+name: check
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --legacy-peer-deps
+      - run: npm run check
+      # 実物のOpenCodeで動かす。審査は代役で、鍵は使わない。
+      - run: npm install --global @opencode/cli@2.4.3
+      - name: smoke
+        shell: bash
+        run: |
+          export OPENCODE_BIN="$(node -p "require('path').join(require('child_process').execSync('npm root -g').toString().trim(), '@opencode/cli/bin/opencode.exe')")"
+          npm run smoke -- --offline

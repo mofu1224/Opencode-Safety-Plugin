@@ -1,52 +1,61 @@
 /**
  * 本番の設定を、強制（enforce）か観察（observe）に切り替える。
  * 強制では、プラグインを読み込めないときに人への確認になるよう、シェルとシェル相当のMCPの基本設定も ask にする。
- * 使い方: npm run mode -- enforce|observe [--package <配置先>]
+ * 使い方: npm run mode -- enforce|observe [--package <配置先>] [--config <設定ファイル>]
  */
-import { readFile, rename, writeFile } from "node:fs/promises"
+import { readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { parseArgs } from "node:util"
 import { FALLBACK_ACTIONS } from "../src/config.ts"
+import { changeSettings, hasPlugin } from "./settings.ts"
 
-const { positionals, values } = parseArgs({ allowPositionals: true, options: { package: { type: "string" } } })
+const { positionals, values } = parseArgs({
+  allowPositionals: true,
+  options: { package: { type: "string" }, config: { type: "string" } },
+})
 const mode = positionals[0]
-if (mode !== "enforce" && mode !== "observe") throw new Error("enforce か observe を指定してください")
 
-const path = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "opencode", "opencode.json")
-const before = await readFile(path, "utf8")
-
-/** 書式を保つため、1か所だけの一致を置き換える。 */
-function replace(text: string, pattern: RegExp, value: (match: string, ...groups: string[]) => string): string {
-  const found = text.match(new RegExp(pattern, "g"))?.length ?? 0
-  if (found !== 1)
-    throw new Error(`設定の書き方を判別できません（${pattern.source}: ${found}か所）。手動で変更してください`)
-  return text.replace(pattern, value)
+async function findConfig(): Promise<string> {
+  if (values.config !== undefined) return values.config
+  const directory = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "opencode")
+  const found: string[] = []
+  for (const name of ["opencode.json", "opencode.jsonc"]) {
+    const path = join(directory, name)
+    const text = await readFile(path, "utf8").catch(() => undefined)
+    if (text !== undefined && hasPlugin(text)) found.push(path)
+  }
+  if (found.length !== 1)
+    throw new Error(
+      found.length === 0
+        ? `${directory} の設定に、プラグインの登録がありません。READMEの「設定」を参照してください`
+        : "プラグインが複数の設定ファイルに登録されています。--config で指定してください",
+    )
+  return found[0] as string
 }
 
-let text = replace(before, /"mode":\s*"(?:enforce|observe)"/, () => `"mode": "${mode}"`)
-for (const action of FALLBACK_ACTIONS)
-  text = text.replace(new RegExp(`^[ \\t]*"${action}":[ \\t]*"ask",[ \\t]*\\r?\\n`, "m"), "")
-if (mode === "enforce")
-  text = replace(
-    text,
-    /("permission":\s*\{\r?\n)([ \t]*)("\*":\s*"allow",)(\r?\n)/,
-    (_, open, indent, all, newline) =>
-      `${open}${indent}${all}${newline}${FALLBACK_ACTIONS.map((action) => `${indent}"${action}": "ask",${newline}`).join("")}`,
-  )
-if (values.package !== undefined) {
-  const target = values.package.replaceAll("\\", "/")
-  text = replace(text, /"package":\s*"[^"]*opencode-safety-plugin[^"]*"/i, () => `"package": "${target}"`)
-}
-
-// 壊れた設定を書かない。
-const config = JSON.parse(text)
-const expected = mode === "enforce" ? "ask" : undefined
-if (config.permission?.["*"] !== "allow" || FALLBACK_ACTIONS.some((action) => config.permission[action] !== expected))
-  throw new Error("権限設定が想定と違います。手動で確認してください")
-if (text === before) console.log("変更はありません")
-else {
-  await writeFile(`${path}.tmp`, text)
-  await rename(`${path}.tmp`, path)
+async function main() {
+  if (mode !== "enforce" && mode !== "observe") throw new Error("enforce か observe を指定してください")
+  // リンクで管理している設定は、リンク先を書き換える。
+  const path = await realpath(await findConfig())
+  const before = await readFile(path, "utf8")
+  const text = changeSettings(before, {
+    mode,
+    actions: FALLBACK_ACTIONS,
+    package: values.package?.replaceAll("\\", "/"),
+  })
+  if (text === before) return console.log("変更はありません")
+  const temporary = `${path}.${process.pid}.tmp`
+  try {
+    await writeFile(temporary, text, { mode: (await stat(path)).mode })
+    await rename(temporary, path)
+  } finally {
+    await rm(temporary, { force: true })
+  }
   console.log(`切り替えました: ${mode}`)
 }
+
+await main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : error)
+  process.exitCode = 1
+})

@@ -16,7 +16,7 @@ export interface DecisionApi {
 export interface DecisionOptions {
   readonly model: { readonly providerID: string; readonly id: string }
   readonly timeoutMs: number
-  /** モデル一覧の準備前に失敗したときの再試行の間隔。 */
+  /** 失敗したときの再試行の間隔。 */
   readonly retryDelayMs?: number
 }
 
@@ -25,28 +25,43 @@ export async function askModel(
   api: DecisionApi,
   evidence: Evidence,
   options: DecisionOptions,
+  deadline?: AbortSignal,
 ): Promise<Record<string, number>> {
-  const signal = AbortSignal.timeout(options.timeoutMs)
-  const request = () =>
-    api({ model: options.model, input: [{ type: "json", value: evidence }], questions: QUESTIONS }, { signal })
-  // 起動直後は、モデル一覧が数秒間空になる。一時的な障害は1回だけ再試行する。
+  const timeout = AbortSignal.timeout(options.timeoutMs)
+  const signal = deadline ? AbortSignal.any([deadline, timeout]) : timeout
+  // 先に答えが出たら、残りの要求を止める。
+  const finished = new AbortController()
+  const requests = AbortSignal.any([signal, finished.signal])
+  let last: unknown
   const attempt = async () => {
     for (let retried = false; ;) {
       try {
-        return await request()
+        return await api(
+          { model: options.model, input: [{ type: "json", value: evidence }], questions: QUESTIONS },
+          { signal: requests },
+        )
       } catch (error) {
-        if (signal.aborted) throw error
+        last = error
+        if (requests.aborted) throw error
+        // 起動直後は、モデル一覧が数秒間空になる。一時的な障害と混雑は1回だけ再試行する。
         if (!isModelNotFound(error)) {
           if (retried || !isTransient(error)) throw error
           retried = true
         }
-        await new Promise((resolve) => setTimeout(resolve, options.retryDelayMs ?? 1000))
-        if (signal.aborted) throw error
+        await delay(options.retryDelayMs ?? 1000, requests)
+        if (requests.aborted) throw error
       }
     }
   }
-  const { answers } = await withSignal(attempt(), signal)
+  try {
+    const { answers } = await withSignal(hedge(attempt, options.timeoutMs / 2, requests), signal, () => last)
+    return readAnswers(answers)
+  } finally {
+    finished.abort()
+  }
+}
 
+function readAnswers(answers: readonly unknown[]): Record<string, number> {
   const result: Record<string, number> = {}
   for (const answer of answers) {
     if (typeof answer !== "object" || answer === null) continue
@@ -59,14 +74,38 @@ export async function askModel(
   return result
 }
 
+/** 応答がないまま制限時間の半分が過ぎたら、もう1つ要求を出し、先に届いた答えを使う。 */
+function hedge<T>(attempt: () => Promise<T>, afterMs: number, signal: AbortSignal): Promise<T> {
+  const first = attempt()
+  const second = new Promise<T>((resolve, reject) => {
+    const settled = new AbortController()
+    void first.then(
+      () => settled.abort(),
+      (error: unknown) => {
+        // 待つ前に失敗が確定したら、2つ目は出さない。
+        settled.abort()
+        reject(error)
+      },
+    )
+    void delay(afterMs, AbortSignal.any([signal, settled.signal])).then(() => {
+      if (!signal.aborted && !settled.signal.aborted) attempt().then(resolve, reject)
+    })
+  })
+  return Promise.any([first, second]).catch((error: unknown) => {
+    throw error instanceof AggregateError ? error.errors[0] : error
+  })
+}
+
 function isTransient(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false
   const { status, reason, message } = error as Record<string, unknown>
-  if (typeof status === "number") return status >= 500
+  if (typeof status === "number") return status === 408 || status === 429 || status >= 500
   return (
     reason === "overloaded" ||
     (typeof message === "string" &&
-      /ECONN|ETIMEDOUT|EAI_AGAIN|fetch failed|network|socket|overloaded|\b50[0-4]\b/i.test(message))
+      /ECONN|ETIMEDOUT|EAI_AGAIN|EPIPE|fetch failed|network|socket|unable to connect|overloaded|too many requests|\b(408|429|50[0-4])\b/i.test(
+        message,
+      ))
   )
 }
 
@@ -76,10 +115,29 @@ function isModelNotFound(error: unknown): boolean {
   return [_tag, name, message].some((value) => typeof value === "string" && /ModelNotFound|Model not found/.test(value))
 }
 
-/** APIが中断を無視しても、時間切れで必ず戻る。 */
-function withSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+/** 中断されたら、待たずに戻る。 */
+export function delay(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      signal.removeEventListener("abort", done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    signal.addEventListener("abort", done, { once: true })
+    if (signal.aborted) done()
+  })
+}
+
+/** 相手が中断を無視しても、時間切れで必ず戻る。直前の失敗が分かれば理由に含める。 */
+export function withSignal<T>(promise: Promise<T>, signal: AbortSignal, cause?: () => unknown): Promise<T> {
   return new Promise((resolve, reject) => {
-    const abort = () => reject(new Error("時間切れ"))
+    const abort = () => {
+      const error = cause?.()
+      const detail = error instanceof Error && !/abort/i.test(error.name) ? `（${error.message.slice(0, 150)}）` : ""
+      reject(new Error(`時間切れ${detail}`))
+    }
+    if (signal.aborted) abort()
     signal.addEventListener("abort", abort, { once: true })
     promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort))
   })

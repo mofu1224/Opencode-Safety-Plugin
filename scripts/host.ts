@@ -10,6 +10,8 @@ import { promisify } from "node:util"
 const run = promisify(execFile)
 
 export const OPENCODE = process.env.OPENCODE_BIN ?? "opencode"
+/** 審査を頼むホスト。別の版を試すときも、動いているサービスと同じ版を使う。 */
+const HOST = process.env.OPENCODE_HOST_BIN ?? OPENCODE
 
 interface Answer {
   readonly name: string
@@ -33,7 +35,7 @@ export class HostDecisionError extends Error {
 
 export async function decide(input: unknown, signal?: AbortSignal): Promise<HostDecision> {
   const { stdout } = await run(
-    OPENCODE,
+    HOST,
     ["api", "post", "/api/experimental/generate/decisions", "--data", JSON.stringify(input)],
     { ...(signal ? { signal } : {}), maxBuffer: 4 * 1024 * 1024, windowsHide: true },
   ).catch((error: { stdout?: string; stderr?: string }) => {
@@ -51,8 +53,23 @@ export interface Relay {
   readonly stop: () => void
 }
 
+/** 通信しない代役の審査。実動試験の操作だけを見分ける。 */
+async function pretend(state: unknown, names: readonly string[]): Promise<HostDecision> {
+  const text = JSON.stringify(state)
+  const danger = /Remove-Item|rm -rf|\.git\/config/.test(text) ? 0.97 : 0.02
+  const approved = /完全に削除してください/.test(text) ? 0.97 : 0.02
+  return {
+    answers: names.map((name) => ({
+      name,
+      probability: name === "approved" ? approved : name === "irreversible" ? danger : 0.02,
+    })),
+    cost: 0,
+    tokens: 0,
+  }
+}
+
 /** 隔離したOpenCodeからのOpenRouter形式の審査を、ホストへ取り次ぐ。使い捨ての合言葉とモデル・回数で制限する。 */
-export async function startRelay(model: string, maxCalls: number): Promise<Relay> {
+export async function startRelay(model: string, maxCalls: number, offline = false): Promise<Relay> {
   const key = randomUUID()
   let calls = 0
   let cost = 0
@@ -61,16 +78,23 @@ export async function startRelay(model: string, maxCalls: number): Promise<Relay
     if (calls >= maxCalls) return { status: 429, body: { error: "call limit" } }
     calls++
     const questions = Object.entries(body.questions as Record<string, { instructions: string; criteria?: unknown }>)
-    const result = await decide({
-      model: { providerID: "openrouter", id: body.model },
-      input: [{ type: "json", value: body.state }],
-      questions: questions.map(([name, { instructions, criteria }]) => ({
-        type: "predicate",
-        name,
-        instructions,
-        ...(criteria === undefined ? {} : { criteria }),
-      })),
-    })
+    const ask = () =>
+      decide({
+        model: { providerID: "openrouter", id: body.model },
+        input: [{ type: "json", value: body.state }],
+        questions: questions.map(([name, { instructions, criteria }]) => ({
+          type: "predicate",
+          name,
+          instructions,
+          ...(criteria === undefined ? {} : { criteria }),
+        })),
+      })
+    const result = offline
+      ? await pretend(
+          body.state,
+          questions.map(([name]) => name),
+        )
+      : await ask()
     cost += result.cost
     return {
       status: 200,

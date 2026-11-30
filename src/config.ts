@@ -47,6 +47,23 @@ export const DEFAULT_ACTIONS: readonly string[] = [
   "unityMCP_batch_execute",
   "davinci-resolve_script_plugin",
   "davinci-resolve_fuse_plugin",
+  // サーバー名によらず、シェルやコードを実行すると分かる名前のMCPツール。
+  "*_shell",
+  "*_bash",
+  "*_powershell",
+  "*_terminal",
+  "*_exec",
+  "*_exec_command",
+  "*_execute_command",
+  "*_run_command",
+  "*_run_shell*",
+  "*_shell_exec*",
+  "*_execute_shell*",
+  "*_run_terminal*",
+  "*_run_script",
+  "*_execute_script",
+  "*_execute_code",
+  "*_run_code",
 ]
 
 /** プラグインを読み込めないときに備え、基本設定を ask にしておく操作。 */

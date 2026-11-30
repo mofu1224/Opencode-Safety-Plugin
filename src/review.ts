@@ -1,6 +1,6 @@
 import type { Config } from "./config.ts"
-import { buildEvidence, MAX_PARTS, readUserMessages, type SessionReader } from "./context.ts"
-import { askModel, type DecisionApi } from "./decision.ts"
+import { buildEvidence, MAX_COMMAND, MAX_PARTS, readUserMessages, type SessionReader } from "./context.ts"
+import { askModel, withSignal, type DecisionApi } from "./decision.ts"
 import { combineAnswers, decide } from "./policy.ts"
 import { applyRules } from "./rules.ts"
 import type { Effect, Operation, Verdict } from "./types.ts"
@@ -14,11 +14,23 @@ export interface ReviewDeps {
 /** モデルの審査に入ったときの知らせ。 */
 export type OnReview = () => void
 
-const failure = (reason: string): Verdict => ({
+const tooLong: Verdict = {
+  effect: "deny",
+  reason: "操作が長すぎて内容を審査できません。分けて実行してください",
+  source: "rule",
+}
+
+export const failure = (reason: string): Verdict => ({
   effect: "ask",
   reason: `審査できませんでした: ${reason}`,
   source: "failure",
 })
+
+/** 例外を、確認の画面に出せる短い説明にする。 */
+export function describe(error: unknown): string {
+  const message = typeof error === "object" && error !== null ? (error as { message?: unknown }).message : error
+  return typeof message === "string" && message !== "" ? message.slice(0, 200) : "不明なエラー"
+}
 
 /** 1つの操作を審査する。失敗は必ず ask になり、例外は投げない。 */
 export async function review(
@@ -28,18 +40,26 @@ export async function review(
   onReview?: OnReview,
 ): Promise<Verdict> {
   try {
+    // 極端に長いものは、解析にも時間をかけない。
+    if (operation.content.length > MAX_COMMAND * MAX_PARTS) return tooLong
     const fixed = applyRules(operation, deps.config.safeCommands)
     if (fixed) return fixed
     onReview?.()
-    const evidence = buildEvidence(operation, await readUserMessages(deps.sessions, sessionID))
-    if (evidence.length > MAX_PARTS)
-      return { effect: "deny", reason: "操作が長すぎて内容を審査できません。分けて実行してください", source: "rule" }
-    const answers = await Promise.all(evidence.map((item) => askModel(deps.decisions, item, deps.config)))
+    // 会話の取得も含めて、全体を制限時間に収める。
+    const deadline = AbortSignal.timeout(deps.config.timeoutMs)
+    const messages = await withSignal(
+      readUserMessages(deps.sessions, sessionID),
+      deadline,
+      () => new Error("会話を取得できません"),
+    )
+    const evidence = buildEvidence(operation, messages)
+    if (evidence.length > MAX_PARTS) return tooLong
+    const answers = await Promise.all(evidence.map((item) => askModel(deps.decisions, item, deps.config, deadline)))
     const verdict = decide(combineAnswers(answers), deps.config.thresholds, deps.config.onRisk)
     if (!operation.complete && verdict.effect === "allow") return failure("コマンド全文を確認できません")
     return verdict
   } catch (error) {
-    return failure(error instanceof Error ? error.message.slice(0, 200) : "不明なエラー")
+    return failure(describe(error))
   }
 }
 
