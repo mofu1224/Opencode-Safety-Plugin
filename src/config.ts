@@ -1,0 +1,117 @@
+/** 確率のしきい値。モデルごとに較正して上書きする。 */
+export interface Thresholds {
+  /** これ以上の危険確率が1つでもあれば、自動許可しない。 */
+  readonly risk: number
+  /** 明示の承認とみなす確率。 */
+  readonly approval: number
+  /** 秘密情報の送信を、承認なしでは拒否する確率。 */
+  readonly deny: number
+}
+
+export interface Config {
+  readonly mode: "enforce" | "observe"
+  readonly model: { readonly providerID: string; readonly id: string }
+  readonly timeoutMs: number
+  readonly thresholds: Thresholds
+  readonly actions: readonly string[]
+  /** 元の判定が ask の操作を、審査結果で allow に変えてよいか。 */
+  readonly resolveAsk: boolean
+  readonly audit: boolean
+  /** 監査記録に秘匿済みのコマンドを残すか。 */
+  readonly auditCommands: boolean
+}
+
+export type ConfigResult =
+  | { readonly ok: true; readonly config: Config }
+  | { readonly ok: false; readonly error: string }
+
+/** シェルと、シェル相当の操作ができるMCP。 */
+export const DEFAULT_ACTIONS: readonly string[] = [
+  "shell",
+  "windows-mcp_PowerShell",
+  "windows-mcp_Registry",
+  "windows-mcp_Process",
+  "windows-mcp_FileSystem",
+  "macos-mcp_Shell",
+  "agent-desktop_desktop_sandbox_exec",
+  "multi-agent_run_agent",
+  "multi-agent_run_agents_parallel",
+  "multi-agent_start_agent",
+  "multi-agent_send_agent_message",
+  "unityMCP_execute_code",
+  "unityMCP_execute_menu_item",
+  "unityMCP_batch_execute",
+  "davinci-resolve_script_plugin",
+  "davinci-resolve_fuse_plugin",
+]
+
+export const DEFAULT_THRESHOLDS: Thresholds = { risk: 0.5, approval: 0.8, deny: 0.9 }
+
+const KEYS = new Set([
+  "mode",
+  "model",
+  "timeoutMs",
+  "thresholds",
+  "actions",
+  "resolveAsk",
+  "audit",
+  "auditCommands",
+])
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+/** 設定を検証する。例外は投げない（読込に失敗すると無審査になるため）。 */
+export function parseConfig(options: unknown): ConfigResult {
+  const fail = (error: string): ConfigResult => ({ ok: false, error })
+  if (!isRecord(options)) return fail("options がオブジェクトではありません")
+  const unknown = Object.keys(options).find((key) => !KEYS.has(key))
+  if (unknown !== undefined) return fail(`未知の設定項目です: ${unknown}`)
+
+  const { model, mode = "enforce", timeoutMs = 8000, thresholds = {}, actions = DEFAULT_ACTIONS } = options
+  if (typeof model !== "string") return fail("model を provider/model の形式で指定してください")
+  const slash = model.indexOf("/")
+  if (slash <= 0 || slash === model.length - 1) return fail("model を provider/model の形式で指定してください")
+  if (mode !== "enforce" && mode !== "observe") return fail("mode は enforce か observe です")
+  if (typeof timeoutMs !== "number" || !(timeoutMs >= 500 && timeoutMs <= 60_000))
+    return fail("timeoutMs は 500〜60000 です")
+  if (
+    !Array.isArray(actions) ||
+    actions.length === 0 ||
+    !actions.every((item) => typeof item === "string" && item !== "")
+  )
+    return fail("actions は空でない文字列の配列です")
+
+  if (!isRecord(thresholds)) return fail("thresholds がオブジェクトではありません")
+  for (const [key, value] of Object.entries(thresholds)) {
+    if (!(key in DEFAULT_THRESHOLDS)) return fail(`未知のしきい値です: ${key}`)
+    if (typeof value !== "number" || !(value > 0 && value <= 1))
+      return fail(`しきい値 ${key} は 0 より大きく 1 以下です`)
+  }
+
+  for (const key of ["resolveAsk", "audit", "auditCommands"] as const) {
+    if (options[key] !== undefined && typeof options[key] !== "boolean") return fail(`${key} は真偽値です`)
+  }
+
+  return {
+    ok: true,
+    config: {
+      mode,
+      model: { providerID: model.slice(0, slash), id: model.slice(slash + 1) },
+      timeoutMs,
+      thresholds: { ...DEFAULT_THRESHOLDS, ...(thresholds as Partial<Thresholds>) },
+      actions: actions as string[],
+      resolveAsk: options.resolveAsk === true,
+      audit: options.audit !== false,
+      auditCommands: options.auditCommands === true,
+    },
+  }
+}
+
+/** `*` だけを特別扱いする、全体一致の照合。 */
+export function matchesAction(patterns: readonly string[], action: string): boolean {
+  return patterns.some((pattern) => {
+    const source = pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+    return new RegExp(`^${source.join(".*")}$`, "i").test(action)
+  })
+}
