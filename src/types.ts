@@ -18,6 +18,8 @@ export interface Operation {
   readonly directory: string
   /** 全文を特定できたか。できなければ自動許可しない。 */
   readonly complete: boolean
+  /** シェルの構文。cmdなど不明なものは undefined で、固定規則では許可しない。 */
+  readonly shell: "powershell" | "posix" | undefined
 }
 
 export interface Evidence {

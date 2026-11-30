@@ -19,6 +19,13 @@ export interface PermissionInput {
 export class ShellCalls {
   readonly #calls = new Map<string, Call>()
   static readonly LIMIT = 500
+  #shell: Operation["shell"]
+
+  /** 権限判定の前に必ず届く、実際に使うシェル。 */
+  useShell(shell: string): void {
+    const name = /([^\\/]+?)(\.exe)?$/i.exec(shell)?.[1]?.toLowerCase() ?? ""
+    this.#shell = /^(pwsh|powershell)$/.test(name) ? "powershell" : /^(bash|zsh|sh)$/.test(name) ? "posix" : undefined
+  }
 
   start(sessionID: string, id: string, input: unknown): void {
     if (typeof input !== "object" || input === null) return
@@ -39,8 +46,11 @@ export class ShellCalls {
 
   /** 権限要求を審査対象に変換する。全文が分からなければ complete を false にする。 */
   resolve(event: PermissionInput, directory: string): Operation {
-    const base = { action: event.action, segments: event.resources, directory }
+    const base = { action: event.action, segments: event.resources, directory, shell: this.#shell }
     const metadata = event.metadata ?? {}
+    // 編集は、対象のパスだけで審査する。
+    if (event.action === "edit")
+      return { ...base, content: `Edit files: ${event.resources.join(", ")}`, complete: true }
     if (event.action !== "shell") {
       const complete = metadata.input !== undefined
       const content = complete ? JSON.stringify(metadata.input) : event.resources.join("\n")

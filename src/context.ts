@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer"
 import { redact } from "./redact.ts"
 import type { Evidence, Operation } from "./types.ts"
 
-export const MAX_COMMAND = 16_000
+export const MAX_COMMAND = 40_000
 const MAX_MESSAGE = 4_000
 const MAX_MESSAGES_TOTAL = 12_000
 const MAX_MESSAGES = 6

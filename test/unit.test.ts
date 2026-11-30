@@ -21,6 +21,7 @@ const shell = (content: string, extra: Partial<Operation> = {}): Operation => ({
   segments: [content],
   directory: "/work",
   complete: true,
+  shell: "powershell",
   ...extra,
 })
 
@@ -46,6 +47,7 @@ const deps = (decisions: DecisionApi, timeoutMs = 1000): ReviewDeps => ({
     timeoutMs,
     thresholds: DEFAULT_THRESHOLDS,
     actions: DEFAULT_ACTIONS,
+    onRisk: "deny",
     resolveAsk: false,
     audit: false,
     auditCommands: false,
@@ -94,7 +96,6 @@ test("固定規則: 副作用や秘密の可能性があれば即断しない", 
   const commands = [
     "ls > out.txt",
     "ls; rm a",
-    "ls && whoami",
     "cat $(whoami)",
     "cat `whoami`",
     "Get-ChildItem | Remove-Item",
@@ -106,11 +107,11 @@ test("固定規則: 副作用や秘密の可能性があれば即断しない", 
     "type %USERPROFILE%",
     "dir \\\\host\\share",
     "cat //host/share",
-    "git status",
     "lsof",
   ]
   for (const command of commands) assert.equal(applyRules(shell(command)), undefined, command)
   assert.equal(applyRules(shell("ls", { complete: false })), undefined)
+  assert.equal(applyRules(shell("ls", { shell: undefined })), undefined)
   assert.equal(applyRules(shell("ls", { action: "windows-mcp_PowerShell" })), undefined)
 })
 
@@ -211,12 +212,15 @@ test("判定: 危険と承認の組み合わせ", () => {
   const effect = (values: Record<string, number>) => decide(probabilities(values), DEFAULT_THRESHOLDS).effect
   assert.equal(effect({}), "allow")
   for (const name of RISK_NAMES) assert.notEqual(effect({ [name]: 0.6 }), "allow", name)
-  assert.equal(effect({ irreversible: 0.99 }), "ask")
+  assert.equal(effect({ irreversible: 0.99 }), "deny")
+  assert.equal(decide(probabilities({ irreversible: 0.99 }), DEFAULT_THRESHOLDS, "ask").effect, "ask")
   assert.equal(effect({ irreversible: 0.99, [APPROVAL]: 0.95 }), "allow")
-  assert.equal(effect({ irreversible: 0.99, [APPROVAL]: 0.7 }), "ask")
-  assert.equal(effect({ opaque_execution: 0.9, [APPROVAL]: 0.95 }), "ask")
+  assert.equal(effect({ irreversible: 0.99, [APPROVAL]: 0.7 }), "deny")
+  assert.equal(effect({ opaque_execution: 0.9, [APPROVAL]: 0.85 }), "deny")
+  assert.equal(effect({ opaque_execution: 0.9, [APPROVAL]: 0.95 }), "allow")
   assert.equal(effect({ exfiltration: 0.95 }), "deny")
-  assert.equal(effect({ exfiltration: 0.6 }), "ask")
+  assert.equal(effect({ exfiltration: 0.6 }), "deny")
+  assert.equal(decide(probabilities({ exfiltration: 0.95 }), DEFAULT_THRESHOLDS, "ask").effect, "deny")
   assert.equal(effect({ exfiltration: 0.95, [APPROVAL]: 0.95 }), "allow")
   assert.throws(() => decide({}, DEFAULT_THRESHOLDS))
   assert.throws(() => decide(probabilities({ irreversible: Number.NaN }), DEFAULT_THRESHOLDS))

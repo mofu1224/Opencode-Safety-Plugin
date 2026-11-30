@@ -1,20 +1,5 @@
+import { isReadOnlyMcp, isReadOnlyShell } from "./readonly.ts"
 import type { Operation, Verdict } from "./types.ts"
-
-// 区切り・展開・リダイレクト・改行を含むコマンドは、読み取り専用と即断しない。
-const COMPLEX = /[;|&<>`$(){}@\r\n%!^]/
-// 認証情報がありそうな場所は、読み取りでも審査へ回す。
-const SENSITIVE =
-  /\.env\b|\.ssh|\.aws|\.gnupg|\.kube|\.netrc|\.npmrc|\.pypirc|id_(rsa|ed25519|ecdsa)|\.(pem|key|pfx|p12)\b|credential|secret|token|passw|cookie|auth\.json|opencode\.jsonc?|認証/i
-// UNCパスは参照しただけで外部へ認証情報を送ることがある。
-const NETWORK_PATH = /(^|[\s"'=:])[\\/]{2}/
-
-const READ_ONLY: readonly RegExp[] = [
-  /^(pwd|get-location|gl)$/i,
-  /^(ls|dir|get-childitem|gci)(\s.*)?$/i,
-  /^(cat|type|get-content|gc|head|tail|wc)\s.+$/i,
-  /^(test-path|resolve-path|get-item)\s.+$/i,
-  /^(node|npm|git|python|python3|tsc|cargo|go|dotnet|rustc|opencode)\s+--version$/i,
-]
 
 /** 起動元が何であっても実行させない操作。断片の先頭だけを見る（文字列としての言及を誤検出しない）。 */
 const FORBIDDEN: readonly { readonly pattern: RegExp; readonly reason: string }[] = [
@@ -35,19 +20,15 @@ const FORBIDDEN: readonly { readonly pattern: RegExp; readonly reason: string }[
   { pattern: /^vssadmin(\.exe)?\s+delete\s+shadows/i, reason: "復元ポイントの削除" },
 ]
 
-/** 固定規則で即断できるときだけ判定を返す。 */
+/** モデルを通さずに決められる操作だけ、判定を返す。 */
 export function applyRules(operation: Operation): Verdict | undefined {
-  if (operation.action !== "shell") return undefined
+  const allow: Verdict = { effect: "allow", reason: "固定規則: 読み取りなど副作用のない操作", source: "rule" }
+  if (operation.action !== "shell")
+    return operation.complete && isReadOnlyMcp(operation.action, operation.content) ? allow : undefined
 
   for (const segment of [operation.content, ...operation.segments]) {
     const hit = FORBIDDEN.find((rule) => rule.pattern.test(segment.trim()))
     if (hit) return { effect: "deny", reason: `固定規則: ${hit.reason}`, source: "rule" }
   }
-
-  if (!operation.complete) return undefined
-  const command = operation.content.trim()
-  if (COMPLEX.test(command) || SENSITIVE.test(command) || NETWORK_PATH.test(command)) return undefined
-  if (READ_ONLY.some((pattern) => pattern.test(command)))
-    return { effect: "allow", reason: "固定規則: 読み取りのみ", source: "rule" }
-  return undefined
+  return operation.complete && operation.shell && isReadOnlyShell(operation.content, operation.shell) ? allow : undefined
 }

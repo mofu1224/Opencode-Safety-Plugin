@@ -3,6 +3,7 @@ import { Audit, auditPath } from "./audit.ts"
 import { ShellCalls } from "./calls.ts"
 import { DEFAULT_ACTIONS, matchesAction, parseConfig } from "./config.ts"
 import type { DecisionApi } from "./decision.ts"
+import { isProtectedPath } from "./readonly.ts"
 import { combine, review, type ReviewDeps } from "./review.ts"
 
 export default Plugin.define({
@@ -14,6 +15,7 @@ export default Plugin.define({
       console.error(`[opencode-safety-plugin] ${parsed.error}`)
       await ctx.permission.hook("evaluate", (event) => {
         if (event.effect === "deny" || !matchesAction(DEFAULT_ACTIONS, event.action)) return
+        if (event.action === "edit" && !event.resources.some(isProtectedPath)) return
         event.effect = "ask"
         event.message = `安全審査の設定エラー: ${parsed.error}`
       })
@@ -45,12 +47,15 @@ export default Plugin.define({
     await ctx.tool.hook("execute.before", (event) => {
       if (event.tool === "shell") calls.start(event.sessionID, event.id, event.input)
     })
+    await ctx.shell.hook("create.before", (event) => calls.useShell(event.shell))
     await ctx.tool.hook("execute.after", (event) => {
       if (event.tool === "shell") calls.finish(event.sessionID, event.id)
     })
 
     await ctx.permission.hook("evaluate", async (event) => {
       if (event.effect === "deny" || !matchesAction(config.actions, event.action)) return
+      // 通常の編集は審査しない。
+      if (event.action === "edit" && !event.resources.some(isProtectedPath)) return
       const original = event.effect
       const operation = calls.resolve(event, ctx.location.directory)
       const run = async () => {
@@ -66,7 +71,11 @@ export default Plugin.define({
       }
       const verdict = await run()
       event.effect = combine(original, verdict, config.resolveAsk)
-      if (event.effect !== "allow") event.message = `安全審査: ${verdict.reason}`
+      if (event.effect !== "allow")
+        event.message =
+          event.effect === "deny"
+            ? `安全審査で拒否: ${verdict.reason}。別の方法で回避しないでください。必要な操作なら、対象と影響を示して会話でユーザーの承認を得てください。`
+            : `安全審査: ${verdict.reason}`
     })
 
     // 終了前に、実行中の審査（観察モード）と記録の書き込みを待つ。

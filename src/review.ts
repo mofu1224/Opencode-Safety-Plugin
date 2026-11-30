@@ -20,7 +20,7 @@ export async function review(deps: ReviewDeps, sessionID: string, operation: Ope
     if (fixed) return fixed
     const evidence = buildEvidence(operation, await readUserMessages(deps.sessions, sessionID))
     if (!evidence) return failure("コマンドが長すぎます")
-    const verdict = decide(await askModel(deps.decisions, evidence, deps.config), deps.config.thresholds)
+    const verdict = decide(await askModel(deps.decisions, evidence, deps.config), deps.config.thresholds, deps.config.onRisk)
     if (!operation.complete && verdict.effect === "allow") return failure("コマンド全文を確認できません")
     return verdict
   } catch (error) {

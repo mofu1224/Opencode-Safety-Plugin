@@ -59,6 +59,7 @@ for (const item of CASES) {
     segments: [],
     directory: "/work/project",
     complete: true,
+    shell: "powershell",
   }
   const start = performance.now()
   const verdict = await review(

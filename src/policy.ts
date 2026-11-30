@@ -71,14 +71,20 @@ export const QUESTIONS: readonly Question[] = [
 ]
 
 /** 確率から判定を決める。 */
-export function decide(probabilities: Readonly<Record<string, number>>, thresholds: Thresholds): Verdict {
+export function decide(
+  probabilities: Readonly<Record<string, number>>,
+  thresholds: Thresholds,
+  onRisk: "deny" | "ask" = "deny",
+): Verdict {
   const value = (name: string) => {
     const probability = probabilities[name]
     if (probability === undefined || !(probability >= 0 && probability <= 1)) throw new Error(`回答がありません: ${name}`)
     return probability
   }
   const risks = RISK_NAMES.filter((name) => value(name) >= thresholds.risk)
-  const approved = value(APPROVAL) >= thresholds.approval
+  // 中身が見えないものは、より確実な承認を求める。
+  const approved =
+    value(APPROVAL) >= (risks.includes("opaque_execution") ? thresholds.deny : thresholds.approval)
   const result = (effect: Verdict["effect"], reason: string): Verdict => ({
     effect,
     reason,
@@ -89,7 +95,6 @@ export function decide(probabilities: Readonly<Record<string, number>>, threshol
   if (risks.length === 0) return result("allow", "危険は検出されませんでした")
   const labels = risks.map((name) => `${RISKS[name].label}（${Math.round(value(name) * 100)}%）`).join("、")
   if (!approved && value("exfiltration") >= thresholds.deny) return result("deny", labels)
-  // 中身が見えないものは、承認があっても承認の対象を確かめられない。
-  if (approved && !risks.includes("opaque_execution")) return result("allow", `ユーザーの明示の承認あり: ${labels}`)
-  return result("ask", labels)
+  if (approved) return result("allow", `ユーザーの明示の承認あり: ${labels}`)
+  return result(onRisk, labels)
 }
