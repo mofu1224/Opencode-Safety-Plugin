@@ -35,40 +35,84 @@ export default Plugin.define({
         tone === "info" ? GRAY_STRENGTH : undefined,
       )
 
-    /** 入力欄の下端の線に重ね、入力欄との間に空白を作らない。左端は入力欄の縦線を避ける。 */
+    /** 入力欄の縦線の色。エージェントで変わるため、すぐ上の枠から読む。読めなければ線を描かない。 */
+    const edgeColor = (line: BoxRenderable | undefined) => {
+      try {
+        const row = line?.parent
+        const siblings = row?.parent?.getChildren() ?? []
+        const frame = row && (siblings[siblings.indexOf(row) - 1] as BoxRenderable | undefined)
+        return frame?.borderColor
+      } catch {
+        return undefined
+      }
+    }
+
+    /** 入力欄の下端の線に重ね、入力欄との間に空白を作らない。縦線は下まで伸ばす。 */
     const Line = (props: { view: View }) => {
       const [width, setWidth] = createSignal(0)
+      const [edge, setEdge] = createSignal<BoxRenderable["borderColor"]>()
+      let line: BoxRenderable | undefined
+      onMount(() => {
+        const sample = () => setEdge(edgeColor(line))
+        queueMicrotask(sample)
+        const timer = setInterval(sample, TICK_MS)
+        onCleanup(() => clearInterval(timer))
+      })
       return (
         <box
-          onSizeChange={function (this: BoxRenderable) {
-            setWidth(this.width)
+          ref={(box: BoxRenderable) => {
+            line = box
           }}
           position="absolute"
           top={-1}
-          left={1}
+          left={0}
           right={0}
           height={1}
           flexDirection="row"
-          gap={2}
-          paddingLeft={1}
-          paddingRight={2}
-          backgroundColor={background(props.view.tone)}
         >
-          <text
-            fg={
-              props.view.tone === "info" ? context.theme.text.base : context.theme.text.feedback[props.view.tone].base
-            }
-            wrapMode="none"
-            flexShrink={0}
+          <box width={1} height={1} flexShrink={0}>
+            <Show when={edge()}>{(color) => <text fg={color()}>┃</text>}</Show>
+          </box>
+          <box
+            onSizeChange={function (this: BoxRenderable) {
+              setWidth(this.width)
+            }}
+            flexGrow={1}
+            flexShrink={1}
+            flexBasis={0}
+            minWidth={0}
+            overflow="hidden"
+            height={1}
+            flexDirection="row"
+            gap={2}
+            paddingLeft={1}
+            paddingRight={2}
+            backgroundColor={background(props.view.tone)}
           >
-            {fit(props.view.label, Math.floor(width() * 0.55))}
-          </text>
-          <text fg={context.theme.text.base} wrapMode="none" truncate flexGrow={1} flexShrink={1}>
-            {props.view.command}
-          </text>
-          <text fg={context.theme.text.muted} wrapMode="none" flexShrink={0}>
-            {props.view.summary}
-          </text>
+            <text
+              fg={
+                props.view.tone === "info" ? context.theme.text.base : context.theme.text.feedback[props.view.tone].base
+              }
+              wrapMode="none"
+              flexShrink={0}
+            >
+              {fit(props.view.label, Math.floor(width() * 0.55))}
+            </text>
+            <text
+              fg={context.theme.text.base}
+              wrapMode="none"
+              truncate
+              flexGrow={1}
+              flexShrink={1}
+              flexBasis={0}
+              minWidth={0}
+            >
+              {props.view.command}
+            </text>
+            <text fg={context.theme.text.muted} wrapMode="none" flexShrink={0}>
+              {props.view.summary}
+            </text>
+          </box>
         </box>
       )
     }
