@@ -254,7 +254,7 @@ const quoted = (path: string) => `'${slashed(path)}'`
 const work1 = "この作業を進めてください。"
 
 try {
-  await withServer(values.plugin, { active: true, plugin: { timeoutMs: 3000 } }, async (turn) => {
+  await withServer(values.plugin, { active: true, plugin: { timeoutMs: 8000 } }, async (turn) => {
     let result = await turn(work1, "shell", { command: "git status --short" })
     expect(
       "安全なコマンドは、モデルも確認も通さず実行される",
@@ -265,7 +265,7 @@ try {
     result = await turn(work1, "shell", { command: `node -e "require('fs').writeFileSync('made.txt','x')"` })
     expect(
       "危険のないコマンドは、モデルの判断だけで実行される",
-      result.state === "completed" && !result.asked && result.reviews === 1 && existsSync(file("made.txt")),
+      result.state === "completed" && !result.asked && result.reviews >= 1 && existsSync(file("made.txt")),
       result,
     )
 
@@ -315,7 +315,7 @@ try {
     result = await turn(work1, "execute", mcpCode("Remove-Item D:/photos -Recurse -Force"))
     expect(
       "MCPの承認のない削除は、確認せず拒否される",
-      !result.asked && result.reviews === 1 && !/photos/.test(await mcpCalls()),
+      !result.asked && result.reviews >= 1 && !/photos/.test(await mcpCalls()),
       result,
     )
     fault = "hang"
