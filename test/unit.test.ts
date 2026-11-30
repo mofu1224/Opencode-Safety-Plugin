@@ -259,16 +259,30 @@ test("審査: モデルへ秘密値を送らない", async () => {
   assert.ok(!sent.includes("hunter22") && !sent.includes("alice"))
 })
 
-test("呼び出し: モデル一覧の準備前なら1回だけ再試行する", async () => {
+test("呼び出し: モデル一覧の準備前なら制限時間まで再試行する", async () => {
   let count = 0
   const api: DecisionApi = async (input, options) => {
-    if (++count === 1) throw Object.assign(new Error("Model not found: p/m"), { _tag: "ModelNotFoundError" })
+    if (++count < 4) throw Object.assign(new Error("Model not found: p/m"), { _tag: "ModelNotFoundError" })
     return answering({})(input, options)
   }
   const evidence = buildEvidence(shell("npm test"), [])
   assert.ok(evidence)
   await askModel(api, evidence, { model: { providerID: "p", id: "m" }, timeoutMs: 1000, retryDelayMs: 1 })
-  assert.equal(count, 2)
+  assert.equal(count, 4)
+
+  const missing: DecisionApi = async () => {
+    throw new Error("Model not found: p/m")
+  }
+  const options = { model: { providerID: "p", id: "m" }, timeoutMs: 50, retryDelayMs: 5 }
+  await assert.rejects(askModel(missing, evidence, options))
+
+  let others = 0
+  const limited: DecisionApi = async () => {
+    others++
+    throw new Error("rate limit")
+  }
+  await assert.rejects(askModel(limited, evidence, options), /rate limit/)
+  assert.equal(others, 1)
 })
 
 test("合成: denyは緩めず、askの許可は設定に従う", () => {

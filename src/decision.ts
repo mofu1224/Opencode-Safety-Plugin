@@ -16,7 +16,7 @@ export interface DecisionApi {
 export interface DecisionOptions {
   readonly model: { readonly providerID: string; readonly id: string }
   readonly timeoutMs: number
-  /** モデル一覧の準備前に失敗したときの待ち時間。 */
+  /** モデル一覧の準備前に失敗したときの再試行の間隔。 */
   readonly retryDelayMs?: number
 }
 
@@ -32,13 +32,19 @@ export async function askModel(
       { model: options.model, input: [{ type: "json", value: evidence }], questions: QUESTIONS },
       { signal },
     )
-  const attempt = request().catch(async (error: unknown) => {
-    if (!isModelNotFound(error)) throw error
-    await new Promise((resolve) => setTimeout(resolve, options.retryDelayMs ?? 1000))
-    signal.throwIfAborted()
-    return request()
-  })
-  const { answers } = await withSignal(attempt, signal)
+  // 起動直後は、モデル一覧が数秒間空になる。
+  const attempt = async () => {
+    for (;;) {
+      try {
+        return await request()
+      } catch (error) {
+        if (!isModelNotFound(error) || signal.aborted) throw error
+        await new Promise((resolve) => setTimeout(resolve, options.retryDelayMs ?? 1000))
+        if (signal.aborted) throw error
+      }
+    }
+  }
+  const { answers } = await withSignal(attempt(), signal)
 
   const result: Record<string, number> = {}
   for (const answer of answers) {
