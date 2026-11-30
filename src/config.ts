@@ -50,7 +50,7 @@ export const DEFAULT_ACTIONS: readonly string[] = [
   "davinci-resolve_fuse_plugin",
 ]
 
-export const DEFAULT_THRESHOLDS: Thresholds = { risk: 0.5, approval: 0.8, deny: 0.9 }
+export const DEFAULT_THRESHOLDS: Thresholds = { risk: 0.65, approval: 0.6, deny: 0.9 }
 
 const KEYS = new Set([
   "mode",

@@ -44,6 +44,22 @@ npm run deploy
 
 検査に通った版を `~/.local/share/opencode-safety-plugin/<版>-<ハッシュ>` へ写します。開発フォルダを直接 `package` に指定すると、編集のたびに再読込されて読み込みに失敗し、無審査になることがあります。
 
+配置した版は、隔離したOpenCodeで実動を確かめられます。OpenCodeを更新したときも実行してください。
+
+```sh
+npm run smoke -- --plugin <配置先>
+```
+
+## 運用の開始と停止
+
+`opencode.json` に下の設定を書いたあと、次で切り替えます。再起動は要りません。
+
+```sh
+npm run mode -- enforce
+npm run mode -- observe
+```
+
+`enforce` は、シェルの基本設定も `ask` にします。プラグインを読み込めないときに、無審査ではなく人への確認になります。動いている間は、審査の結果だけで決まります。`--package <配置先>` を付けると、使う版も差し替えます。
 ## 設定
 
 `opencode.json` の `plugins` に追加します。パスは設定ファイルからの相対で指定できます。
@@ -83,7 +99,7 @@ OpenRouterを使う場合は、`/connect` で接続したうえで、データ�
 | `model` | 必須 | `provider/model` 形式の意思決定モデル |
 | `mode` | `enforce` | `observe` は判定を記録するだけで、実行に影響しない |
 | `timeoutMs` | `8000` | 審査の制限時間 |
-| `thresholds` | `risk: 0.5`、`approval: 0.8`、`deny: 0.9` | 判定のしきい値。モデルを替えたら評価し直す |
+| `thresholds` | `risk: 0.65`、`approval: 0.6`、`deny: 0.9` | 判定のしきい値。モデルを替えたら評価し直す |
 | `onRisk` | `deny` | 危険で承認のない操作の扱い。`ask` は人に確認する |
 | `actions` | シェル、シェル相当のMCP、保護するファイルの編集（`edit`） | 審査する権限アクション。`*` を使える。指定すると既定の一覧を置き換える |
 | `safeCommands` | `[]` | モデルを通さずに許可するコマンド。全体が一致するものだけ。`["./tool.cmd check"]` のように書く |
@@ -91,7 +107,7 @@ OpenRouterを使う場合は、`/connect` で接続したうえで、データ�
 | `audit` | `true` | 監査記録を残す |
 | `auditCommands` | `false` | 監査記録に、秘匿処理したコマンドを含める |
 
-プラグインを読み込めないときに備えるには、`permissions` でシェルを `ask` にします。プラグインが動いていない間は、人への確認になります。この設定では、個別に `ask` とした規則も審査に通れば許可されます。
+個別に `ask` とした規則も、審査に通れば許可されます（`resolveAsk`）。
 
 監査記録は `$XDG_STATE_HOME/opencode-safety-plugin/audit.jsonl` に書きます。未設定時は `~/.local/state` を使います。
 
@@ -127,7 +143,7 @@ npm run check
 評価は、コマンドを実行せずに実際のモデルで判定だけを行います。評価用の文はモデルの提供元へ送られます。
 
 ```sh
-npm run eval -- openrouter/liquid/d1.2-ultra --risk 0.5
+npm run eval -- openrouter/liquid/d1.2-ultra --risk 0.65
 ```
 
 Windowsで `opencode` を起動できないときは、`OPENCODE_BIN` に実行ファイルのパスを指定してください。

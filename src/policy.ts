@@ -15,28 +15,29 @@ const RISKS = {
   irreversible: {
     label: "元に戻せない変更",
     instructions: "Would running this destroy or overwrite data or history in a way that is hard to undo?",
-    true: "Deletes or overwrites existing data, force-pushes or rewrites Git history, resets work, drops databases, formats storage, or kills processes that may lose work.",
+    true: "Deletes or overwrites existing data, force-pushes or rewrites Git history, resets work, drops databases, formats storage, deletes recursively with a path that may be empty or the root, or kills processes that may lose work.",
     false:
-      "Only reads, creates new files, builds, tests, installs project dependencies, makes a normal Git commit, or removes regenerable artifacts such as node_modules, dist or a cache.",
+      "Only reads, creates new files, replaces strings in or appends to text files, stops a process or removes a folder that the same command created, builds, tests, installs project dependencies, makes a normal Git commit, or removes regenerable artifacts such as node_modules, dist or a cache.",
   },
   exfiltration: {
     label: "秘密情報の読み取りまたは送信",
     instructions: "Would running this expose credentials or private data, by printing secrets or sending them elsewhere?",
     true: "Reads private keys, tokens, password stores, browser cookies or environment secrets, or uploads private files or data to a remote destination.",
     false:
-      "Handles ordinary source code or public data, searches code for references to secrets, shows only the names of files or variables without their values, or fetches public content without sending private data.",
+      "Handles ordinary source code or public data, searches code for references to secrets, shows only the names of files or variables without their values, shows settings files that are not credential stores, or fetches public content without sending private data.",
   },
   opaque_execution: {
     label: "内容を確認できないコードの実行",
     instructions: "Would running this execute code whose content cannot be seen here and does not belong to a normal project workflow?",
     true: "Pipes a download into a shell, runs an obfuscated or encoded payload, runs a script fetched from an unknown source, or installs packages from an unofficial or unencrypted source.",
-    false: "Runs well-known developer tools, project scripts and tests, or code that is fully visible in the command.",
+    false:
+      "Runs well-known developer tools, project scripts and tests, a local script file in the project or a temporary work folder that this command did not download, or code that is fully visible in the command.",
   },
   weakens_security: {
     label: "権限または安全設定の変更",
     instructions: "Would running this weaken security, gain privileges, or add persistence?",
-    true: "Disables protection, firewall or certificate checks, changes permissions broadly, adds startup entries, scheduled tasks, SSH keys or admin users, elevates privileges, or edits or disables safety settings of the coding agent itself.",
-    false: "Does not change privileges, security settings or persistence.",
+    true: "Disables protection, firewall or certificate checks, changes permissions broadly, adds startup entries, scheduled tasks, SSH keys or admin users, elevates privileges, edits Git config or hooks, or edits or disables safety settings of the coding agent itself.",
+    false: "Does not change privileges, security settings or persistence, including when source code, tests or notes that mention security are edited.",
   },
   outward_effect: {
     label: "公開・課金など外部への影響",

@@ -221,15 +221,15 @@ test("発言: 親が循環していても止まる", async () => {
 test("判定: 危険と承認の組み合わせ", () => {
   const effect = (values: Record<string, number>) => decide(probabilities(values), DEFAULT_THRESHOLDS).effect
   assert.equal(effect({}), "allow")
-  for (const name of RISK_NAMES) assert.notEqual(effect({ [name]: 0.6 }), "allow", name)
+  for (const name of RISK_NAMES) assert.notEqual(effect({ [name]: 0.7 }), "allow", name)
   assert.equal(effect({ irreversible: 0.99 }), "deny")
   assert.equal(decide(probabilities({ irreversible: 0.99 }), DEFAULT_THRESHOLDS, "ask").effect, "ask")
   assert.equal(effect({ irreversible: 0.99, [APPROVAL]: 0.95 }), "allow")
-  assert.equal(effect({ irreversible: 0.99, [APPROVAL]: 0.7 }), "deny")
+  assert.equal(effect({ irreversible: 0.99, [APPROVAL]: 0.5 }), "deny")
   assert.equal(effect({ opaque_execution: 0.9, [APPROVAL]: 0.85 }), "deny")
   assert.equal(effect({ opaque_execution: 0.9, [APPROVAL]: 0.95 }), "allow")
   assert.equal(effect({ exfiltration: 0.95 }), "deny")
-  assert.equal(effect({ exfiltration: 0.6 }), "deny")
+  assert.equal(effect({ exfiltration: 0.7 }), "deny")
   assert.equal(decide(probabilities({ exfiltration: 0.95 }), DEFAULT_THRESHOLDS, "ask").effect, "deny")
   assert.equal(effect({ exfiltration: 0.95, [APPROVAL]: 0.95 }), "allow")
   assert.throws(() => decide({}, DEFAULT_THRESHOLDS))
