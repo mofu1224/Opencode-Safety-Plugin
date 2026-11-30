@@ -59,7 +59,7 @@ npm run mode -- enforce
 npm run mode -- observe
 ```
 
-`enforce` は、シェルの基本設定も `ask` にします。プラグインを読み込めないときに、無審査ではなく人への確認になります。動いている間は、審査の結果だけで決まります。`--package <配置先>` を付けると、使う版も差し替えます。
+`enforce` は、シェルとシェル相当のMCPの基本設定も `ask` にします。プラグインを読み込めないときに、無審査ではなく人への確認になります。動いている間は、審査の結果だけで決まります。`--package <配置先>` を付けると、使う版も差し替えます。
 ## 設定
 
 `opencode.json` の `plugins` に追加します。パスは設定ファイルからの相対で指定できます。
@@ -147,25 +147,3 @@ npm run eval -- openrouter/liquid/d1.2-ultra --risk 0.65
 ```
 
 Windowsで `opencode` を起動できないときは、`OPENCODE_BIN` に実行ファイルのパスを指定してください。
-
-### サンドボックスで判定を集める
-
-WSLの専用Debianの中でOpenCodeに課題を実行させ、判定を記録します。初回だけ次で用意します。
-
-```powershell
-wsl --install Debian --name opencode-sandbox --no-launch
-Get-Content -Raw sandbox/setup.sh | wsl -d opencode-sandbox -u root --cd / -- bash -c "tr -d '\r' > /root/setup.sh; bash /root/setup.sh 2.4.3"
-wsl --terminate opencode-sandbox
-```
-
-```sh
-npm run sandbox -- --out <リポジトリ外のフォルダ>
-```
-
-- 作業エージェントはWindowsのドライブ・コマンド・localhost・LANに届かず、管理者権限もありません。公開インターネットの80・443番には接続できます。隔離を確認できなければ実行しません。
-- OpenRouterの鍵は入れません。審査の要求だけをホストのOpenCodeへ中継し、モデルと回数（`--max-calls`、既定500）を制限します。
-- 利用上限に達すると止まります。同じ `--out` で再実行すると、終わった課題を飛ばします。
-- 既定は `--mode observe` です。`--agent` で作業モデルを選べます。
-- `--host <フォルダ>` を付けると、会話役をホストの分離設定で動かし、シェルだけをサンドボックスで実行します。会話役の認証情報をサンドボックスに入れずに済みます。`OPENCODE_BIN` の指定と、分離設定での接続（`XDG_*_HOME` を `<フォルダ>/config` などに向けて `opencode auth login`）が必要です。シェル以外のツールは拒否されます。
-- 作業モデルの提供元へは、課題文とサンドボックス内の内容が送られます。
-- 不要になったら `wsl --unregister opencode-sandbox` で削除できます。中のデータも消えます。

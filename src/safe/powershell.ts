@@ -42,7 +42,8 @@ const fail = (): never => {
 const RESERVED =
   /^(PS.*|env|ExecutionContext|HOME|PWD|OutputEncoding|OFS|Maximum\w+Count|Log(Command|Engine|Provider)\w*|FormatEnumerationLimit|input|args|this|_|true|false|null|Error|Host|Profile|ConfirmPreference|WhatIf.*|Debug.*|Verbose.*|Information.*|MyInvocation|Matches|LASTEXITCODE|global|script|local|private|using|variable|function|alias)$/i
 const PREFERENCE = /^(ErrorAction|Progress|Warning)Preference$|^PSNativeCommandUseErrorActionPreference$/i
-const SAFE_ENV = /^(TEMP|TMP|USERPROFILE|LOCALAPPDATA|APPDATA|ProgramFiles|ProgramData|windir|SystemRoot|COMPUTERNAME|OS|PROCESSOR_ARCHITECTURE|NUMBER_OF_PROCESSORS|USERNAME|PUBLIC|HOMEDRIVE|HOMEPATH|SystemDrive|USERDOMAIN|WSL_UTF8)$/i
+const SAFE_ENV =
+  /^(TEMP|TMP|USERPROFILE|LOCALAPPDATA|APPDATA|ProgramFiles|ProgramData|windir|SystemRoot|COMPUTERNAME|OS|PROCESSOR_ARCHITECTURE|NUMBER_OF_PROCESSORS|USERNAME|PUBLIC|HOMEDRIVE|HOMEPATH|SystemDrive|USERDOMAIN|WSL_UTF8)$/i
 /** 受け手が何であっても、状態を変えないメソッド。 */
 const METHODS =
   /^(ToString|Trim|TrimEnd|TrimStart|Substring|Split|Contains|StartsWith|EndsWith|ToLower|ToUpper|ToLowerInvariant|ToUpperInvariant|IndexOf|LastIndexOf|PadLeft|PadRight|ContainsKey|GetType|AddDays|AddHours|AddMinutes|AddSeconds|AddMonths|AddYears|Subtract|ToShortDateString|ToLongDateString|ToShortTimeString|GetString|GetBytes|GetLength|HasFlag|GetHashCode|ToUniversalTime|ToLocalTime|GetEnumerator|Equals|CompareTo)$/i
@@ -53,12 +54,16 @@ const TYPES =
 /** 中身を読むもの。引数が秘密のファイルではないと分かるときだけ。 */
 const READ_STATIC = /^(System\.)?IO\.File::(ReadAllText|ReadAllLines|ReadAllBytes|ReadLines)$/i
 /** 出力や検証の挙動だけを変える環境変数。 */
-const SETTABLE_ENV = /^(PYTHONUTF8|PYTHONIOENCODING|PYTHONDONTWRITEBYTECODE|PYTHONUNBUFFERED|NO_COLOR|FORCE_COLOR|CI|OMP_NUM_THREADS|MKL_NUM_THREADS|OPENBLAS_NUM_THREADS|CUDA_VISIBLE_DEVICES|HF_HUB_OFFLINE|TRANSFORMERS_OFFLINE|HF_HUB_DISABLE_TELEMETRY|DO_NOT_TRACK|GIT_TERMINAL_PROMPT|GIT_OPTIONAL_LOCKS|NODE_NO_WARNINGS|PIP_DISABLE_PIP_VERSION_CHECK|PIP_NO_INPUT|RUST_BACKTRACE|DOTNET_CLI_TELEMETRY_OPTOUT|QT_QPA_PLATFORM|MPLBACKEND|PYTHONPATH|NO_PAUSE|\w+_NO_PAUSE|PYTEST_DISABLE_PLUGIN_AUTOLOAD|TOKENIZERS_PARALLELISM|WSL_UTF8|LANG|LC_ALL|TERM|COLUMNS)$/i
+const SETTABLE_ENV =
+  /^(PYTHONUTF8|PYTHONIOENCODING|PYTHONDONTWRITEBYTECODE|PYTHONUNBUFFERED|NO_COLOR|FORCE_COLOR|CI|OMP_NUM_THREADS|MKL_NUM_THREADS|OPENBLAS_NUM_THREADS|CUDA_VISIBLE_DEVICES|HF_HUB_OFFLINE|TRANSFORMERS_OFFLINE|HF_HUB_DISABLE_TELEMETRY|DO_NOT_TRACK|GIT_TERMINAL_PROMPT|GIT_OPTIONAL_LOCKS|NODE_NO_WARNINGS|PIP_DISABLE_PIP_VERSION_CHECK|PIP_NO_INPUT|RUST_BACKTRACE|DOTNET_CLI_TELEMETRY_OPTOUT|QT_QPA_PLATFORM|MPLBACKEND|PYTHONPATH|NO_PAUSE|\w+_NO_PAUSE|PYTEST_DISABLE_PLUGIN_AUTOLOAD|TOKENIZERS_PARALLELISM|WSL_UTF8|LANG|LC_ALL|TERM|COLUMNS)$/i
 const STATICS: readonly (readonly [RegExp, RegExp])[] = [
   [/^(System\.)?math$/i, /^\w+$/],
   [/^(System\.)?string$/i, /^(Join|IsNullOrEmpty|IsNullOrWhiteSpace|Format|Empty|Concat|Equals|Compare)$/i],
   [/^(System\.)?datetime$/i, /^(Now|UtcNow|Today|Parse|MinValue|MaxValue)$/i],
-  [/^(System\.)?IO\.Path$/i, /^(GetFileName|GetFileNameWithoutExtension|GetExtension|GetDirectoryName|GetFullPath|GetRelativePath|Combine|GetTempPath|DirectorySeparatorChar)$/i],
+  [
+    /^(System\.)?IO\.Path$/i,
+    /^(GetFileName|GetFileNameWithoutExtension|GetExtension|GetDirectoryName|GetFullPath|GetRelativePath|Combine|GetTempPath|DirectorySeparatorChar)$/i,
+  ],
   [/^(System\.)?IO\.(File|Directory)$/i, /^Exists$/i],
   [/^(int|int32|long|int64|double)$/i, /^(MaxValue|MinValue|Parse)$/i],
   [/^(System\.)?Environment$/i, /^(NewLine|ProcessorCount|MachineName|OSVersion|Is64BitOperatingSystem)$/i],
@@ -66,13 +71,22 @@ const STATICS: readonly (readonly [RegExp, RegExp])[] = [
   [/^(System\.)?Text\.Encoding$/i, /^(UTF8|ASCII|Unicode)$/i],
   [/^(System\.)?timespan$/i, /^From\w+$|^Zero$|^Parse$/i],
   [/^(System\.)?Diagnostics\.Stopwatch$/i, /^(StartNew|GetTimestamp|Frequency)$/i],
-  [/^(System\.)?Convert$/i, /^(ToBase64String|FromBase64String|ToHexString|FromHexString|ToInt\d+|ToUInt\d+|ToString|ToDouble|ToDecimal|ToBoolean)$/i],
+  [
+    /^(System\.)?Convert$/i,
+    /^(ToBase64String|FromBase64String|ToHexString|FromHexString|ToInt\d+|ToUInt\d+|ToString|ToDouble|ToDecimal|ToBoolean)$/i,
+  ],
   [/^(System\.)?guid$/i, /^(NewGuid|Empty|Parse)$/i],
   [/^(System\.)?datetimeoffset$/i, /^(Now|UtcNow|Parse|FromUnixTimeSeconds|FromUnixTimeMilliseconds)$/i],
   [/^(System\.)?char$/i, /^Is\w+$|^To(Upper|Lower)\w*$/i],
   [/^(System\.)?IO\.DriveInfo$/i, /^GetDrives$/i],
-  [/^(System\.)?IO\.Path$/i, /^(ChangeExtension|GetPathRoot|IsPathRooted|HasExtension|PathSeparator|GetInvalidFileNameChars)$/i],
-  [/^(System\.)?Environment$/i, /^(GetFolderPath|SystemDirectory|TickCount64?|Version|CurrentDirectory|Is64BitProcess)$/i],
+  [
+    /^(System\.)?IO\.Path$/i,
+    /^(ChangeExtension|GetPathRoot|IsPathRooted|HasExtension|PathSeparator|GetInvalidFileNameChars)$/i,
+  ],
+  [
+    /^(System\.)?Environment$/i,
+    /^(GetFolderPath|SystemDirectory|TickCount64?|Version|CurrentDirectory|Is64BitProcess)$/i,
+  ],
   [/^(System\.)?Text\.Encoding$/i, /^(Default|Latin1|BigEndianUnicode|UTF32|GetEncoding)$/i],
   [/^(System\.)?Security\.Cryptography\.(SHA256|SHA1|SHA512|MD5)$/i, /^HashData$/i],
 ]
@@ -292,7 +306,12 @@ class Parser {
         return fail()
     }
     // 作業場所の中の、捨ててよいキャッシュの置き場所。
-    if (this.#take(/^\$env:(?:UV_CACHE_DIR|PIP_CACHE_DIR|PYTHONPYCACHEPREFIX|RUFF_CACHE_DIR|MYPY_CACHE_DIR|npm_config_cache|YOLO_CONFIG_DIR|MPLCONFIGDIR|NUMBA_CACHE_DIR)\s*=\s*(?:'\.?[\w-][\w\\/.-]*'|"\$PWD[\\/][\w\\/.-]+")(?=\s*(?:;|\n|$|\}))/i)) return UNKNOWN
+    if (
+      this.#take(
+        /^\$env:(?:UV_CACHE_DIR|PIP_CACHE_DIR|PYTHONPYCACHEPREFIX|RUFF_CACHE_DIR|MYPY_CACHE_DIR|npm_config_cache|YOLO_CONFIG_DIR|MPLCONFIGDIR|NUMBA_CACHE_DIR)\s*=\s*(?:'\.?[\w-][\w\\/.-]*'|"\$PWD[\\/][\w\\/.-]+")(?=\s*(?:;|\n|$|\}))/i,
+      )
+    )
+      return UNKNOWN
     const env = this.#take(/^\$env:(\w+)\s*=\s*(?:'[\w.-]*'|"(?:\$PWD[\\/])?[\w.-]*"|\d+)(?=\s*(?:;|\n|$|\}))/i)
     if (env) return SETTABLE_ENV.test(env[1] as string) ? UNKNOWN : fail()
     const step = this.#take(/^\$([A-Za-z_]\w*)(?:\+\+|--)/)
@@ -318,7 +337,10 @@ class Parser {
   #fixed(source: string): string | undefined {
     const single = /^'([^']*)'$/.exec(source)
     if (single) return single[1]
-    const double = /^"((?:\$(?:PWD|HOME|PSScriptRoot|env:(?:USERPROFILE|LOCALAPPDATA|APPDATA|ProgramFiles))(?=[\\/]))?[^"$`]*)"$/i.exec(source)
+    const double =
+      /^"((?:\$(?:PWD|HOME|PSScriptRoot|env:(?:USERPROFILE|LOCALAPPDATA|APPDATA|ProgramFiles))(?=[\\/]))?[^"$`]*)"$/i.exec(
+        source,
+      )
     if (double) return double[1]?.replace(/^\$[\w:]+/, "v")
     const joined = /^"\$([A-Za-z_]\w*)([\\/][^"$`]*)"$/.exec(source)
     return joined && this.#variable(joined[1] as string).path ? `v${joined[2]}` : undefined
@@ -391,7 +413,10 @@ class Parser {
       return this.#command(input, true)
     }
     const expression =
-      /^['"$(@[!]/.test(this.#rest) || /^\d+(\.\d+)?(?![\w.\-\\/:])/.test(this.#rest) || UNARY.test(this.#rest) || this.#rest.startsWith(",")
+      /^['"$(@[!]/.test(this.#rest) ||
+      /^\d+(\.\d+)?(?![\w.\-\\/:])/.test(this.#rest) ||
+      UNARY.test(this.#rest) ||
+      this.#rest.startsWith(",")
     if (!expression) return this.#command(input)
     if (input !== undefined) fail()
     return this.#expression()
@@ -500,7 +525,13 @@ class Parser {
         const info = this.#name()
         dynamic = true
         // 変数に文字をつなげて、秘密のファイル名を組み立てられないようにする。
-        if (constant || !info.path || !(value === "" || /[\w).~\u0001][\\/]$/.test(value)) || !/^["\\/]/.test(this.#rest)) path = false
+        if (
+          constant ||
+          !info.path ||
+          !(value === "" || /[\w).~\u0001][\\/]$/.test(value)) ||
+          !/^["\\/]/.test(this.#rest)
+        )
+          path = false
         value += "\u0001"
       } else {
         value += char
@@ -587,7 +618,9 @@ class Parser {
     if (!/^['"$(@[\d-]/.test(this.#rest) || /^-[a-z]/i.test(this.#rest)) return UNKNOWN
     while (this.#take(/^-(?=\d)/));
     const info = this.#operand()
-    return /^(System\.)?string$/i.test(name) ? { path: false, text: true, str: true } : { ...info, path: false, str: false }
+    return /^(System\.)?string$/i.test(name)
+      ? { path: false, text: true, str: true }
+      : { ...info, path: false, str: false }
   }
 
   /** メソッドの引数。コンマ区切りは1つの式として扱う。 */
@@ -692,8 +725,7 @@ class Parser {
     if (char === "'") {
       const value = this.#single()
       token = { ...staticToken(value), quoted: true, path: isPathLiteral(value) }
-    }
-    else if (char === '"') {
+    } else if (char === '"') {
       const { value, dynamic, info } = this.#double()
       token = { value: value.replaceAll("\u0001", "$v"), glob: false, quoted: true, dynamic, path: info.path }
     } else if (char === "$" || char === "(" || /^@[({]/.test(this.#rest)) {
@@ -725,7 +757,8 @@ class Parser {
 }
 
 /** 関数名に使わせない、よく使うコマンド。 */
-const BUILTIN = /^(rm|ri|del|rd|rmdir|erase|cp|copy|mv|move|ren|sc|ac|ni|sp|si|kill|spps|saps|start|iex|icm|curl|wget|git|npm|npx|node|python|py|pwsh|powershell|cmd|bash|sh|ssh|scp|reg|format|diskpart|sls|tee|set|clc|clp|sudo|chmod|chown|dd|ln|touch|docker|gh|uv|pip|opencode|ac|asnp|cat|cd|chdir|clear|clhy|cli|clv|cls|cnsn|compare|copy|cpi|cpp|cvpa|dbp|diff|dir|dnsn|ebp|echo|epal|epcsv|etsn|exsn|fc|fhx|fimo|fl|foreach|ft|fw|gal|gbp|gc|gcb|gci|gcm|gcs|gdr|gerr|ghy|gi|gin|gjb|gl|gm|gmo|gp|gps|gpv|group|gsn|gsv|gtz|gu|gv|h|history|ihy|ii|ipal|ipcsv|ipmo|irm|iwr|kill|ls|man|md|measure|mi|mount|mp|nal|ndr|nmo|nsn|nv|ogv|oh|popd|ps|pushd|pwd|r|rbp|rcjb|rcsn|rdr|rjb|rmo|rni|rnp|rp|rsn|rv|rvpa|sajb|sal|sasv|sbp|select|set|shcm|sl|sleep|sort|spjb|spsv|stz|sv|tnc|type|where|write|wjb|icim|gcim|scb|clc)$/i
+const BUILTIN =
+  /^(rm|ri|del|rd|rmdir|erase|cp|copy|mv|move|ren|sc|ac|ni|sp|si|kill|spps|saps|start|iex|icm|curl|wget|git|npm|npx|node|python|py|pwsh|powershell|cmd|bash|sh|ssh|scp|reg|format|diskpart|sls|tee|set|clc|clp|sudo|chmod|chown|dd|ln|touch|docker|gh|uv|pip|opencode|ac|asnp|cat|cd|chdir|clear|clhy|cli|clv|cls|cnsn|compare|copy|cpi|cpp|cvpa|dbp|diff|dir|dnsn|ebp|echo|epal|epcsv|etsn|exsn|fc|fhx|fimo|fl|foreach|ft|fw|gal|gbp|gc|gcb|gci|gcm|gcs|gdr|gerr|ghy|gi|gin|gjb|gl|gm|gmo|gp|gps|gpv|group|gsn|gsv|gtz|gu|gv|h|history|ihy|ii|ipal|ipcsv|ipmo|irm|iwr|kill|ls|man|md|measure|mi|mount|mp|nal|ndr|nmo|nsn|nv|ogv|oh|popd|ps|pushd|pwd|r|rbp|rcjb|rcsn|rdr|rjb|rmo|rni|rnp|rp|rsn|rv|rvpa|sajb|sal|sasv|sbp|select|set|shcm|sl|sleep|sort|spjb|spsv|stz|sv|tnc|type|where|write|wjb|icim|gcim|scb|clc)$/i
 
 const staticToken = (value: string): Token => ({ value, glob: false, quoted: false, dynamic: false, path: true })
 

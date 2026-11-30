@@ -11,7 +11,11 @@ export interface ReviewDeps {
   readonly sessions: SessionReader
 }
 
-const failure = (reason: string): Verdict => ({ effect: "ask", reason: `審査できませんでした: ${reason}`, source: "failure" })
+const failure = (reason: string): Verdict => ({
+  effect: "ask",
+  reason: `審査できませんでした: ${reason}`,
+  source: "failure",
+})
 
 /** 1つの操作を審査する。失敗は必ず ask になり、例外は投げない。 */
 export async function review(deps: ReviewDeps, sessionID: string, operation: Operation): Promise<Verdict> {

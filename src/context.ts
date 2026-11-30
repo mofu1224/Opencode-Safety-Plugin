@@ -61,7 +61,8 @@ export function buildEvidence(operation: Operation, userMessages: readonly strin
   const decoded = decodeCommands(operation.content).map(redact)
   // 分割で秘密値の形が崩れないよう、先に伏せる。
   const pieces = [redact(operation.content), ...decoded].flatMap(split)
-  const whole = pieces.length === decoded.length + 1 && pieces.reduce((sum, text) => sum + text.length, 0) <= MAX_COMMAND
+  const whole =
+    pieces.length === decoded.length + 1 && pieces.reduce((sum, text) => sum + text.length, 0) <= MAX_COMMAND
   // モデルの回答は項目の順序にも左右されるため、順序を変えたら評価し直す。
   const build = (command: string, texts: readonly string[], part?: string): Evidence => ({
     action: operation.action,

@@ -28,13 +28,10 @@ export async function askModel(
 ): Promise<Record<string, number>> {
   const signal = AbortSignal.timeout(options.timeoutMs)
   const request = () =>
-    api(
-      { model: options.model, input: [{ type: "json", value: evidence }], questions: QUESTIONS },
-      { signal },
-    )
+    api({ model: options.model, input: [{ type: "json", value: evidence }], questions: QUESTIONS }, { signal })
   // 起動直後は、モデル一覧が数秒間空になる。一時的な障害は1回だけ再試行する。
   const attempt = async () => {
-    for (let retried = false; ; ) {
+    for (let retried = false; ;) {
       try {
         return await request()
       } catch (error) {
@@ -66,15 +63,17 @@ function isTransient(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false
   const { status, reason, message } = error as Record<string, unknown>
   if (typeof status === "number") return status >= 500
-  return reason === "overloaded" || (typeof message === "string" && /ECONN|ETIMEDOUT|EAI_AGAIN|fetch failed|network|socket|overloaded|\b50[0-4]\b/i.test(message))
+  return (
+    reason === "overloaded" ||
+    (typeof message === "string" &&
+      /ECONN|ETIMEDOUT|EAI_AGAIN|fetch failed|network|socket|overloaded|\b50[0-4]\b/i.test(message))
+  )
 }
 
 function isModelNotFound(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false
   const { _tag, name, message } = error as Record<string, unknown>
-  return [_tag, name, message].some(
-    (value) => typeof value === "string" && /ModelNotFound|Model not found/.test(value),
-  )
+  return [_tag, name, message].some((value) => typeof value === "string" && /ModelNotFound|Model not found/.test(value))
 }
 
 /** APIが中断を無視しても、時間切れで必ず戻る。 */

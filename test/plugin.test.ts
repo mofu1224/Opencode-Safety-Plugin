@@ -127,10 +127,7 @@ test("設定の誤り: 対象の操作をすべて確認へ回す", async () => 
 })
 
 test("観察: 実行を待たせず変えず、終了時に記録を書き終える", async () => {
-  const loaded = await load(
-    { model, mode: "observe" },
-    { probabilities: { irreversible: 0.9 }, delayMs: 100 },
-  )
+  const loaded = await load({ model, mode: "observe" }, { probabilities: { irreversible: 0.9 }, delayMs: 100 })
   const start = performance.now()
   const event = await loaded.evaluate("git push --force")
   assert.ok(performance.now() - start < 80)

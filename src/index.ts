@@ -3,7 +3,7 @@ import { Audit, auditPath } from "./audit.ts"
 import { ShellCalls } from "./calls.ts"
 import { DEFAULT_ACTIONS, matchesAction, parseConfig } from "./config.ts"
 import type { DecisionApi } from "./decision.ts"
-import { isProtectedPath } from "./readonly.ts"
+import { isProtectedPath } from "./safe/sensitive.ts"
 import { combine, review, type ReviewDeps } from "./review.ts"
 
 export default Plugin.define({

@@ -1,6 +1,6 @@
 {
   "name": "opencode-safety-plugin",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "private": true,
   "description": "OpenCodeのコマンド実行を意思決定モデルで審査するプラグイン",
   "type": "module",
@@ -17,7 +17,6 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test \"test/**/*.test.ts\"",
     "eval": "node eval/run.ts",
-    "sandbox": "node sandbox/run.ts",
     "deploy": "npm run check && node scripts/deploy.ts",
     "smoke": "node scripts/smoke.ts",
     "mode": "node scripts/mode.ts",

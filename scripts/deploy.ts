@@ -10,8 +10,10 @@ import { join, resolve } from "node:path"
 const root = resolve(import.meta.dirname, "..")
 const { version } = JSON.parse(await readFile(join(root, "package.json"), "utf8")) as { version: string }
 const hash = createHash("sha256")
-for (const name of (await readdir(join(root, "src"))).sort())
-  hash.update(name).update(await readFile(join(root, "src", name)))
+const files = (await readdir(join(root, "src"), { recursive: true }))
+  .map((name) => name.replaceAll("\\", "/"))
+  .filter((name) => name.endsWith(".ts"))
+for (const name of files.sort()) hash.update(name).update(await readFile(join(root, "src", name)))
 const base = join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "opencode-safety-plugin")
 const target = join(base, `${version}-${hash.digest("hex").slice(0, 8)}`)
 

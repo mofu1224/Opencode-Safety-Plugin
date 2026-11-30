@@ -1,4 +1,5 @@
-import { isSafeMcp, isSafeShell } from "./readonly.ts"
+import { isSafeMcp } from "./safe/mcp.ts"
+import { isSafeShell } from "./safe/shell.ts"
 import type { Operation, Verdict } from "./types.ts"
 
 /** 起動元が何であっても実行させない操作。断片の先頭だけを見る（文字列としての言及を誤検出しない）。 */
@@ -30,5 +31,7 @@ export function applyRules(operation: Operation, safeCommands: readonly string[]
     const hit = FORBIDDEN.find((rule) => rule.pattern.test(segment.trim()))
     if (hit) return { effect: "deny", reason: `固定規則: ${hit.reason}`, source: "rule" }
   }
-  return operation.complete && operation.shell && isSafeShell(operation.content, operation.shell, safeCommands) ? allow : undefined
+  return operation.complete && operation.shell && isSafeShell(operation.content, operation.shell, safeCommands)
+    ? allow
+    : undefined
 }

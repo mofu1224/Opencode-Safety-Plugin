@@ -26,8 +26,7 @@ export interface Config {
 }
 
 export type ConfigResult =
-  | { readonly ok: true; readonly config: Config }
-  | { readonly ok: false; readonly error: string }
+  { readonly ok: true; readonly config: Config } | { readonly ok: false; readonly error: string }
 
 /** シェルと、シェル相当の操作ができるMCP。 */
 export const DEFAULT_ACTIONS: readonly string[] = [
@@ -49,6 +48,9 @@ export const DEFAULT_ACTIONS: readonly string[] = [
   "davinci-resolve_script_plugin",
   "davinci-resolve_fuse_plugin",
 ]
+
+/** プラグインを読み込めないときに備え、基本設定を ask にしておく操作。 */
+export const FALLBACK_ACTIONS: readonly string[] = DEFAULT_ACTIONS.filter((action) => action !== "edit")
 
 export const DEFAULT_THRESHOLDS: Thresholds = { risk: 0.65, approval: 0.6, deny: 0.9 }
 
@@ -75,7 +77,15 @@ export function parseConfig(options: unknown): ConfigResult {
   const unknown = Object.keys(options).find((key) => !KEYS.has(key))
   if (unknown !== undefined) return fail(`未知の設定項目です: ${unknown}`)
 
-  const { model, mode = "enforce", timeoutMs = 8000, onRisk = "deny", safeCommands = [], thresholds = {}, actions = DEFAULT_ACTIONS } = options
+  const {
+    model,
+    mode = "enforce",
+    timeoutMs = 8000,
+    onRisk = "deny",
+    safeCommands = [],
+    thresholds = {},
+    actions = DEFAULT_ACTIONS,
+  } = options
   if (typeof model !== "string") return fail("model を provider/model の形式で指定してください")
   const slash = model.indexOf("/")
   if (slash <= 0 || slash === model.length - 1) return fail("model を provider/model の形式で指定してください")

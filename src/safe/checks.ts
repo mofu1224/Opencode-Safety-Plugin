@@ -46,9 +46,12 @@ export const options = (short: string, long: readonly string[] = [], limits: { p
   }
 }
 
-export const version: Check = (args) => args.length === 1 && /^(--version|-v|-V|-version|version)$/.test(args[0]?.value ?? "")
+export const version: Check = (args) =>
+  args.length === 1 && /^(--version|-v|-V|-version|version)$/.test(args[0]?.value ?? "")
 /** 決まった語の並びだけ。 */
 export const exact =
   (...lines: string[]): Check =>
   (args) =>
     lines.includes(texts(args).join(" "))
+/** 大文字小文字を区別しない、決まった語だけ。 */
+export const words = (pattern: string): Check => all(new RegExp(`^(?:${pattern})$`, "i"))
