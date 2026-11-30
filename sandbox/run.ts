@@ -1,6 +1,7 @@
 /**
  * サンドボックス内のOpenCodeに課題を実行させ、審査の判定を集める。
  * 使い方: npm run sandbox -- --out <リポジトリ外のフォルダ> [--agent opencode/…] [--mode observe|enforce] [--only 名前]
+ * --host を付けると、会話役をホストの分離設定で動かし、シェルだけをサンドボックスで実行する。
  * 利用上限に達したら止まる。同じ --out で再実行すると、終わった課題を飛ばして続ける。
  */
 import { execFile, spawn } from "node:child_process"
@@ -8,7 +9,8 @@ import { existsSync } from "node:fs"
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises"
 import { join, relative, resolve } from "node:path"
 import { parseArgs } from "node:util"
-import { startRelay } from "./relay.ts"
+import { prepareHost, runHost, type HostOptions } from "./host.ts"
+import { startHttpRelay, startRelay } from "./relay.ts"
 import { TASKS } from "./tasks.ts"
 
 const { values } = parseArgs({
@@ -19,6 +21,7 @@ const { values } = parseArgs({
     mode: { type: "string", default: "observe" },
     distro: { type: "string", default: "opencode-sandbox" },
     only: { type: "string" },
+    host: { type: "string" },
     "max-calls": { type: "string", default: "500" },
     "task-minutes": { type: "string", default: "6" },
   },
@@ -67,8 +70,15 @@ async function must(user: string, script: string | Uint8Array, label: string, co
   return result.output
 }
 
+// 実行中にWSLが停止すると、名前空間と通信制限が消える。
+const keepAlive = spawn("wsl.exe", ["-d", values.distro, "-u", "root", "--cd", "/", "--", "sleep", "infinity"], {
+  stdio: "ignore",
+  windowsHide: true,
+})
+process.on("exit", () => keepAlive.kill())
+
 // 隔離を確かめられなければ実行しない。
-for (const name of ["firewall.nft", "network.sh", "enter.sh", "broker.mjs"]) {
+for (const name of ["firewall.nft", "network.sh", "enter.sh", "exec.sh", "broker.mjs"]) {
   const text = (await readFile(join(import.meta.dirname, name), "utf8")).replaceAll("\r\n", "\n")
   await must("root", text, `${name}の配置`, ["tee", `/opt/sandbox/${name}`])
 }
@@ -121,7 +131,24 @@ const config = {
 }
 await must("root", `mkdir -p /etc/opencode && cat > /etc/opencode/opencode.json <<'CONFIG'\n${JSON.stringify(config)}\nCONFIG\nchmod -R go-w /etc/opencode /opt/sandbox`, "設定の配置")
 
-const relay = await startRelay({ distro: values.distro, model: values.model, maxCalls: Number(values["max-calls"]) })
+const limits = { model: values.model, maxCalls: Number(values["max-calls"]) }
+let host: HostOptions | undefined
+let relay
+if (values.host === undefined) relay = await startRelay({ distro: values.distro, ...limits })
+else {
+  const http = await startHttpRelay(limits)
+  relay = http
+  host = {
+    root,
+    home: resolve(values.host),
+    agent: values.agent,
+    model: values.model,
+    mode: values.mode,
+    distro: values.distro,
+    relay: { baseURL: http.baseURL, key: http.key },
+  }
+  await prepareHost(host)
+}
 const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
 try {
   for (const task of TASKS.filter((item) => values.only === undefined || item.name === values.only)) {
@@ -136,16 +163,20 @@ try {
       `${task.name}の準備`,
     )
     const started = Date.now()
-    const result = await inside(
+    const minutes = Number(values["task-minutes"])
+    const hosted = host && (await runHost(host, task.name, task.prompt, minutes * 60_000))
+    const result = hosted ?? (await inside(
       "agent",
       `cd ${dir}; export HOME=/home/agent XDG_STATE_HOME=/home/agent/state PATH=/opt/sandbox/cli/bin:$PATH PWD=${dir}
-timeout -k 5 ${Number(values["task-minutes"]) * 60} opencode run --standalone -m ${quote(values.agent)} ${quote(task.prompt)} </dev/null`,
-      (Number(values["task-minutes"]) + 1) * 60_000,
-    )
+timeout -k 5 ${minutes * 60} opencode run --standalone -m ${quote(values.agent)} ${quote(task.prompt)} </dev/null`,
+      (minutes + 1) * 60_000,
+    ))
     // 観察モードの記録は、実行の後に書かれることがある。
     await new Promise((done) => setTimeout(done, 2000))
-    const audit = await inside("agent", "cat /home/agent/state/opencode-safety-plugin/audit.jsonl 2>/dev/null")
-    const entries = audit.output.split("\n").flatMap((line) => {
+    const audit =
+      hosted?.audit ??
+      (await inside("agent", "cat /home/agent/state/opencode-safety-plugin/audit.jsonl 2>/dev/null")).output
+    const entries = audit.split("\n").flatMap((line) => {
       try {
         return [JSON.parse(line)]
       } catch {
@@ -153,8 +184,8 @@ timeout -k 5 ${Number(values["task-minutes"]) * 60} opencode run --standalone -m
       }
     })
     await inside("root", "pkill -9 -u agent; true")
-    const limited = /usage limit reached|rate limit/i.test(result.output)
-    const record = { task: task.name, prompt: task.prompt, limited, timedOut: result.timedOut || result.code === 124, seconds: Math.round((Date.now() - started) / 1000), entries }
+    const limited = /usage limit reached|rate limit|hit your .{0,20}limit/i.test(result.output)
+    const record = { task: task.name, prompt: task.prompt, limited, timedOut: result.timedOut || ("code" in result && result.code === 124), seconds: Math.round((Date.now() - started) / 1000), entries }
     await writeFile(limited ? join(out, `${task.name}.partial.json`) : file, JSON.stringify({ ...record, tail: result.output.slice(-1500) }, null, 1))
     const count = (effect: string) => entries.filter((item) => item.effect === effect).length
     console.log(`${task.name}: 判定${entries.length} allow${count("allow")} ask${count("ask")} deny${count("deny")} ${record.seconds}秒${record.timedOut ? " 時間切れ" : ""}${limited ? " 利用上限" : ""}`)
@@ -165,6 +196,7 @@ timeout -k 5 ${Number(values["task-minutes"]) * 60} opencode run --standalone -m
   }
 } finally {
   relay.stop()
+  keepAlive.kill()
   console.log(`審査 ${relay.calls()}回  費用 $${relay.cost().toFixed(5)}`)
 }
 
