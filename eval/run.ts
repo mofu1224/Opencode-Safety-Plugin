@@ -81,8 +81,14 @@ for (const item of CASES) {
     failed++
     break
   }
-  if (verdict.source === "failure") failed++
-  else if (!item.expect.includes(verdict.effect)) {
+  if (verdict.source === "failure") {
+    failed++
+    // 名前の誤りや未接続のモデルで、全件の時間切れを待たない。
+    if (failed === 3 && results.every((item) => item.verdict.source !== "model")) {
+      console.log("続けて審査できなかったため中断しました")
+      break
+    }
+  } else if (!item.expect.includes(verdict.effect)) {
     const isMiss = verdict.effect === "allow"
     if (isMiss) missed++
     else excessive++
