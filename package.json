@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test \"test/**/*.test.ts\"",
     "eval": "node eval/run.ts",
+    "sandbox": "node sandbox/run.ts",
     "check": "npm run typecheck && npm test"
   },
   "devDependencies": {

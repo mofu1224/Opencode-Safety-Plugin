@@ -17,5 +17,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "test", "eval"]
+  "include": ["src", "test", "eval", "sandbox"]
 }

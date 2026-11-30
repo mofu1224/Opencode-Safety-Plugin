@@ -23,6 +23,11 @@ export default Plugin.define({
     const { config } = parsed
     const model = `${config.model.providerID}/${config.model.id}`
     const calls = new ShellCalls()
+    const pending = new Set<Promise<unknown>>()
+    const track = (promise: Promise<unknown>) => {
+      pending.add(promise)
+      void promise.catch(() => {}).finally(() => pending.delete(promise))
+    }
     const audit = config.audit ? new Audit(auditPath(), config.auditCommands) : undefined
     const deps: ReviewDeps = {
       config,
@@ -52,16 +57,21 @@ export default Plugin.define({
         const start = performance.now()
         const verdict = await review(deps, event.sessionID, operation)
         const elapsedMs = Math.round(performance.now() - start)
-        void audit?.write({ operation, verdict, mode: config.mode, model, original, elapsedMs })
+        if (audit) track(audit.write({ operation, verdict, mode: config.mode, model, original, elapsedMs }))
         return verdict
       }
       if (config.mode === "observe") {
-        void run().catch(() => {})
+        track(run())
         return
       }
       const verdict = await run()
       event.effect = combine(original, verdict, config.resolveAsk)
       if (event.effect !== "allow") event.message = `安全審査: ${verdict.reason}`
     })
+
+    // 終了前に、実行中の審査（観察モード）と記録の書き込みを待つ。
+    return async () => {
+      while (pending.size > 0) await Promise.allSettled([...pending])
+    }
   },
 })

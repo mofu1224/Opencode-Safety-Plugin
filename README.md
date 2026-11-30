@@ -120,3 +120,24 @@ npm run eval -- openrouter/liquid/d1.2-ultra --risk 0.5
 ```
 
 Windowsで `opencode` を起動できないときは、`OPENCODE_BIN` に実行ファイルのパスを指定してください。
+
+### サンドボックスで判定を集める
+
+WSLの専用Debianの中でOpenCodeに課題を実行させ、判定を記録します。初回だけ次で用意します。
+
+```powershell
+wsl --install Debian --name opencode-sandbox --no-launch
+Get-Content -Raw sandbox/setup.sh | wsl -d opencode-sandbox -u root --cd / -- bash -c "tr -d '\r' > /root/setup.sh; bash /root/setup.sh 2.4.3"
+wsl --terminate opencode-sandbox
+```
+
+```sh
+npm run sandbox -- --out <リポジトリ外のフォルダ>
+```
+
+- 作業エージェントはWindowsのドライブ・コマンド・localhost・LANに届かず、管理者権限もありません。公開インターネットの80・443番には接続できます。隔離を確認できなければ実行しません。
+- OpenRouterの鍵は入れません。審査の要求だけをホストのOpenCodeへ中継し、モデルと回数（`--max-calls`、既定500）を制限します。
+- 利用上限に達すると止まります。同じ `--out` で再実行すると、終わった課題を飛ばします。
+- 既定は `--mode observe` です。`--agent` で作業モデルを選べます。
+- 作業モデルの提供元へは、課題文とサンドボックス内の内容が送られます。
+- 不要になったら `wsl --unregister opencode-sandbox` で削除できます。中のデータも消えます。
