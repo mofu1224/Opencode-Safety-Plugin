@@ -1,7 +1,7 @@
 import type { Config } from "./config.ts"
-import { buildEvidence, readUserMessages, type SessionReader } from "./context.ts"
+import { buildEvidence, MAX_PARTS, readUserMessages, type SessionReader } from "./context.ts"
 import { askModel, type DecisionApi } from "./decision.ts"
-import { decide } from "./policy.ts"
+import { combineAnswers, decide } from "./policy.ts"
 import { applyRules } from "./rules.ts"
 import type { Effect, Operation, Verdict } from "./types.ts"
 
@@ -16,11 +16,13 @@ const failure = (reason: string): Verdict => ({ effect: "ask", reason: `審査�
 /** 1つの操作を審査する。失敗は必ず ask になり、例外は投げない。 */
 export async function review(deps: ReviewDeps, sessionID: string, operation: Operation): Promise<Verdict> {
   try {
-    const fixed = applyRules(operation)
+    const fixed = applyRules(operation, deps.config.safeCommands)
     if (fixed) return fixed
     const evidence = buildEvidence(operation, await readUserMessages(deps.sessions, sessionID))
-    if (!evidence) return failure("コマンドが長すぎます")
-    const verdict = decide(await askModel(deps.decisions, evidence, deps.config), deps.config.thresholds, deps.config.onRisk)
+    if (evidence.length > MAX_PARTS)
+      return { effect: "deny", reason: "操作が長すぎて内容を審査できません。分けて実行してください", source: "rule" }
+    const answers = await Promise.all(evidence.map((item) => askModel(deps.decisions, item, deps.config)))
+    const verdict = decide(combineAnswers(answers), deps.config.thresholds, deps.config.onRisk)
     if (!operation.complete && verdict.effect === "allow") return failure("コマンド全文を確認できません")
     return verdict
   } catch (error) {

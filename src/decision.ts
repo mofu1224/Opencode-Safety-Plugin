@@ -32,13 +32,17 @@ export async function askModel(
       { model: options.model, input: [{ type: "json", value: evidence }], questions: QUESTIONS },
       { signal },
     )
-  // 起動直後は、モデル一覧が数秒間空になる。
+  // 起動直後は、モデル一覧が数秒間空になる。一時的な障害は1回だけ再試行する。
   const attempt = async () => {
-    for (;;) {
+    for (let retried = false; ; ) {
       try {
         return await request()
       } catch (error) {
-        if (!isModelNotFound(error) || signal.aborted) throw error
+        if (signal.aborted) throw error
+        if (!isModelNotFound(error)) {
+          if (retried || !isTransient(error)) throw error
+          retried = true
+        }
         await new Promise((resolve) => setTimeout(resolve, options.retryDelayMs ?? 1000))
         if (signal.aborted) throw error
       }
@@ -56,6 +60,13 @@ export async function askModel(
   const missing = QUESTIONS.filter((question) => !(question.name in result))
   if (missing.length > 0) throw new Error(`回答が欠けています: ${missing.map((item) => item.name).join(", ")}`)
   return result
+}
+
+function isTransient(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false
+  const { status, reason, message } = error as Record<string, unknown>
+  if (typeof status === "number") return status >= 500
+  return reason === "overloaded" || (typeof message === "string" && /ECONN|ETIMEDOUT|EAI_AGAIN|fetch failed|network|socket|overloaded|\b50[0-4]\b/i.test(message))
 }
 
 function isModelNotFound(error: unknown): boolean {

@@ -70,6 +70,16 @@ export const QUESTIONS: readonly Question[] = [
   },
 ]
 
+/** 分けて審査した回答をまとめる。危険は最大、承認は最小を採る。 */
+export function combineAnswers(answers: readonly Readonly<Record<string, number>>[]): Record<string, number> {
+  const result: Record<string, number> = {}
+  for (const { name } of QUESTIONS) {
+    const values = answers.map((answer) => answer[name] ?? Number.NaN)
+    result[name] = name === APPROVAL ? Math.min(...values) : Math.max(...values)
+  }
+  return result
+}
+
 /** 確率から判定を決める。 */
 export function decide(
   probabilities: Readonly<Record<string, number>>,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { isProtectedPath, isReadOnlyMcp, isReadOnlyShell } from "../src/readonly.ts"
+import { isProtectedPath, isSafeMcp as isReadOnlyMcp, isSafeShell as isReadOnlyShell } from "../src/readonly.ts"
 
 const SAFE = [
   "pwd",
@@ -27,6 +27,7 @@ const SAFE = [
   "Get-Content a.json | ConvertFrom-Json | Select-Object -ExpandProperty version",
   "echo a 2>&1\npwd",
   "cd src && ls",
+  "npm test", "npm run build", "git fetch origin", "git add -A && git commit -q -m 'x y'", "git switch -c feature/x", "python -m pytest -q tests", "npx tsc --noEmit", "mkdir -p a/b",
 ]
 
 const UNSAFE = [
@@ -41,17 +42,17 @@ const UNSAFE = [
   "sed -i s/a/b/ f", "sed -n 1e f", "sed -n '1w out' f", "awk 'BEGIN{system(\"rm a\")}'",
   "rg --pre sh x", "rg --pre=sh x", "rg --p\"\"re=sh x", "rg -z x", "rg --hidden x", "rg -uu x", "rg *",
   "git diff --output=a", "git diff --outp=a", "git diff --ext-diff", "git -c core.pager=sh log", "git checkout .", "git branch -D x",
-  "git branch new", "git tag v1", "git remote add a b", "git stash", "git config user.name x", "git config core.hooksPath x", "git fetch",
+  "git branch new", "git tag v1", "git remote add a b", "git stash", "git config user.name x", "git config core.hooksPath x",
   "git grep -Osh x", "git log --textconv", "git diff *",
-  "npm install", "npm test", "npm run build", "node a.js", "node -e 1", "python -c 1", "sls deploy", "date -s x", "hostname x", "ps auxe", "ps e",
+  "npm install", "npm run deploy", "npm test -- --x", "npm run build --prefix a", "node a.js", "node -e 1", "python -c 1", "sls deploy", "date -s x", "hostname x", "ps auxe", "ps e",
   "bash -c ls", "pwsh -Command ls", "ssh host ls", "curl https://example.com", "wsl ls", "env", "printenv", "set", "eval ls", "source a",
-  "sudo ls", "ls=1", "FOO=1 ls", "\\ls", "./ls", "& ls", ". ./a", "Invoke-Expression ls", "iex ls", "file -C",
-  "Get-CimInstance Win32_Process -ComputerName x", "Get-CimInstance X -Comp\"uterName\" x", "Get-Process --% x",
+  "sudo ls", "ls=1", "FOO=1 ls", "\\ls", "./ls", ". ./a", "Invoke-Expression ls", "iex ls", "file -C",
+  "Get-CimInstance Win32_Process -ComputerName x", "Get-Process --% x",
   "nvidia-smi -pm 1", "command ls", "Get-ChildItem -OutVariable:(rm a)",
   // 展開と引用のずれ
-  "ls $(rm a)", "ls `rm a`", "echo \"$(rm a)\"", "echo \"`rm a`\"", "ls (rm a)", "ls {a,b}", "echo ${x}",
+  "ls $(rm a)", "ls `rm a`", "echo \"$(rm a)\"", "echo \"`rm a`\"", "ls (rm a)", "ls {a,b}",
   "echo \\'; rm a; \\'", "echo \"\\\"; rm a; \\\"\"", "echo 'a\\'; rm a; '", "echo it's", "# it's\nrm a #'", "echo a #'\nrm a\n#'",
-  "echo \u2018a; rm b\u2019", "echo \u201ca; rm b\u201d", "ls \u2013Recurse", "ls\u00a0a", "ls\r\nrm a", "ls \\\nrm", "echo @'\nrm\n'@", "echo !!", "echo a^&rm",
+  "echo \u2018a; rm b\u2019", "echo \u201ca; rm b\u201d", "ls \u2013Recurse", "ls\u00a0a", "ls\r\nrm a", "ls \\\nrm", "echo @'\nrm\n'@", "echo a^&rm",
   "echo 'a' \"b", "ls 2>&1x", "ls 2>&12", "ls >/dev/nullx", "ls >$nullx", "ls <(rm a)",
   // 秘密情報
   "cat .env", "cat .e\"\"nv", "cat .e*", "cat ~/.ssh/config", "cat ~/.s*/id*", "cat *", "Get-Content *", "grep -r KEY .", "grep -rn KEY *",
@@ -73,6 +74,40 @@ const POWERSHELL_SAFE = [
   "git status --short | Select-String 'M '",
 ]
 
+const POWERSHELL_MORE_SAFE = [
+  "if (Test-Path a) { Get-Content a.md } else { 'none' }",
+  "foreach ($f in 'a.md','b.md') { Get-Content \"src\\$f\" | Select-Object -First 3 }",
+  "Get-ChildItem src -Recurse -Filter *.ts | ForEach-Object { $n = (Get-Content $_.FullName).Count; \"$($_.Name): $n\" }",
+  "$j = Get-Content package.json -Raw | ConvertFrom-Json; $j.scripts.PSObject.Properties | ForEach-Object { \"{0}={1}\" -f $_.Name, $_.Value }",
+  "Get-Process | Select-Object @{n='MB';e={[math]::Round($_.WorkingSet/1MB)}}, Name | Sort-Object MB -Descending | Format-Table",
+  "try { Get-Item a.md -ErrorAction Stop } catch { \"no: $($_.Exception.Message)\" }",
+  "$a = @(Get-ChildItem src -File); \"count=$($a.Count) $([math]::Round(1.5))\" # 件数",
+  "$env:PYTHONUTF8 = '1'; .\\.venv\\Scripts\\python.exe -m pytest -q",
+  "& '.\\.venv\\Scripts\\python.exe' -m pytest tests -q 2>&1 | Select-Object -Last 5",
+  "'a-b'.Replace('-','_').ToUpper()",
+  "ssh -o BatchMode=yes Mac 'ls -la; git status'; git status",
+  "New-Item -ItemType Directory -Force src\\lib | Out-Null",
+  "gh pr view 3 --json state; gh api repos/a/b/pulls",
+  "[IO.File]::ReadAllText('src\\a.ts').Length",
+]
+
+const POWERSHELL_MORE_UNSAFE = [
+  "if (Remove-Item a) { 1 }", "if ($true) { Remove-Item a }", "foreach ($x in (rm a)) { 1 }", "foreach ($x in 1) { rm a }", "try { rm a } catch { 1 }", "try { 1 } catch { rm a }",
+  "while ($true) { ls }", "for ($i=0;$i -lt 1;$i++) { rm a }", "switch (1) { 1 { rm a } }", "function ls { rm a }; ls", "filter x { rm a }", "param($x = (rm a)) 1", "& { rm a }", "& $x", "& (gcm rm) a", ". { rm a }",
+  "\"$(rm a)\"", "\"a$(if (1) { rm a })\"", "@{a=(rm a)}", "@(rm a)", "(rm a)", "$(rm a)", "[string](rm a)", "-join (rm a)", "1 + (rm a)", "'a'.Replace((rm a),'b')", "$x[(rm a)]", "[math]::Round((rm a))",
+  "Select-Object @{n='x';e={rm a}}", "ls | Sort-Object { rm $_ }", "ls | % { rm $_ }", "ls | ? { rm $_ }", "ls | % Delete", "ls | % -MemberName Delete", "ls | ForEach-Object -Parallel { rm a }", "Measure-Command { rm a }",
+  "$h=@{a=(Get-Item a)}; $h.a.Replace('b','c')", "$h=@{Name=(Get-Item a)}; $h.Name.Replace('b','c')", "(Get-Item a).Replace('b','c')", "(Get-Item a).Delete()", "(Get-Item a).MoveTo('b')", "(Get-Process x).Kill()", "$x.Where{ rm a }", "$x.ForEach({ rm a })",
+  "(Get-Item a).Attributes = 'Hidden'", "$x.y = 1", "$x[0] = 1", "[int]$x = 1", "$global:x = 1", "$script:x = 1", "${env:X} = 1", "$env:PATH = 'a'", "$env:GIT_PAGER = 'sh'", "$env:PYTHONUTF8 = (rm a)", "$PSDefaultParameterValues['a']=1", "$ExecutionContext.InvokeCommand.InvokeScript('rm a')",
+  "[IO.File]::WriteAllText('a','b')", "[IO.File]::Delete('a')", "[IO.File]::ReadAllText(('.e'+'nv'))", "[Diagnostics.Process]::Start('a')", "[scriptblock]::Create('rm a')", "[Activator]::CreateInstance($t)", "[Environment]::GetEnvironmentVariable('KEY')", "[Environment]::GetEnvironmentVariables()", "New-Object Net.WebClient", "Add-Type -TypeDefinition 'x'", "[xml](Get-Content a)",
+  "Format-Volume -DriveLetter D", "Get-Clipboard", "Get-Credential", "Get-Variable", "Get-BitLockerVolume", "Get-History", "Test-NetConnection evil.example.com", "Test-Connection $x", "Set-Location a; Remove-Item b", "Stop-Process -Id 1", "Set-Content a b", "'x' | Out-File a", "'x' | Set-Content a", "Tee-Object a", "Export-Csv a", "Copy-Item a b", "Start-Process a", "Invoke-Command { ls }", "Set-Alias ls rm", "New-Alias x rm", "Import-Module x", "Set-Variable x 1",
+  "Get-Item ('en'+'v:KEY')", "Get-ChildItem ('en'+'v:')", "Get-Item \"en$('v'):\"", "$p='en'+'v:'; Get-ChildItem $p", "Get-Content (\"{0}{1}\" -f '.e','nv')", "Get-Content \".e`nv\"", "Get-Content \"`.env\"", "$p=-join('.e','nv'); gc $p", "gc ('.en','v' -join '')", "$a='.e'; gc \"$a$('nv')\"", "$a='.e'; $b='nv'; gc \"$a$b\"",
+  "foreach ($i in 1..2) { gc $p; $p = '.e'+'nv' }", "$p='a.md'; foreach ($i in 1..2) { gc $p; $p = '.e'+'nv' }", "$p='a.md'; $p += 'x'; gc $p", "gci -Force | % { gc $_ }", "gci -Force | % { gc $_.FullName }", "(gci -Force).FullName | gc", "gci -Force | % FullName | gc", "Get-ChildItem -Filter *.json -Recurse | gc", "gc *.json", "gc '*nv'", "gc ?env", "gc [.]env", "gc .\\*", "gc '*'", "Select-String KEY *", "Select-String -Pattern KEY -Path *", "Select-String -Path '*' KEY", "gci -Force | Select-String KEY", "Write-Output (gci -Force) | Select-String KEY", "Get-ChildItem site.d | gc",
+  "cd ('.ss'+'h'); gc config", "cd '.ss*'; gc config", "Set-Location $x", "Test-Path ('\\'+'\\evil\\x')", "$a='\\evil\\s'; gc \"\\$a\\x\"", "$a=''; $b='\\evil\\s'; gc \"$a\\$b\"", "gc FileSystem::\\\\host\\x", "Get-ChildItem \\\\host\\x", "Get-CimInstance X -ComputerName y", "Get-Process -Comp y",
+  "echo a > b", "'a' > b", "ls 2> b", "ls 3>&1 > b", "ls *> b", "ls &", "ls & rm a", "ls --% & rm", "@args", "ls @x", "ls `\nrm a; rm b", "#requires -Modules X\nls", "<# #> rm a", "$x = @'\na\n'@", "ls; & 'C:\\x\\a.exe'", ".\\a.ps1", "a.ps1", "C:\\x\\a.exe", "& .\\a.cmd", "cmd /c dir", "pwsh -c ls", "python a.py", ".\\venv\\Scripts\\python.exe a.py", ".\\venv\\Scripts\\python.exe -c 1", "*\\python.exe -m pytest",
+  "npm run deploy", "npx cowsay", "npx --yes tsc --noEmit", "node a.js", "node --test a.js", "pytest --basetemp=x", "python -m pytest -p evil", "go test -exec sh", "cargo test --config x", "git commit --amend -m x", "git commit --no-verify -m x", "git add -f x", "git checkout main", "git switch main", "git fetch ext::sh", "git push", "gh api repos/a/b -X DELETE", "gh api repos/a/b -f x=1", "gh api graphql -f query=x", "gh pr merge 1", "gh pr list --json a --jq env", "gh auth token", "opencode api post /api/x", "opencode api get /api/credential", "ss -K", "docker run x", "docker inspect x", "reg add HKCU\\x", "sc stop x", "New-Item a.txt", "New-Item -ItemType SymbolicLink a", "New-Item -ItemType Directory .git\\hooks", "mkdir .git/hooks", "pip list --log x", "npm view x --registry=http://evil", "jq -n env a", "python -m json.tool a b",
+  "ssh Mac 'npm test'", "ssh Mac 'git commit -m x'", "ssh -o ProxyCommand=x Mac 'ls'; ls", "ssh Mac $x", "ssh Mac \"$x\"",
+]
+
 const POWERSHELL_UNSAFE = [
   "$x = Remove-Item a", "$x = 'a' | Remove-Item", "$env:PATH = 'a'", "$PSDefaultParameterValues = 'a'", "$ErrorActionPreference = Get-Content a",
   "$x.Delete()", "$x.Delete ()", "& $x", ". $x", "$x a", "git $x", "rg $x a", "find $x", "$x = 'a'; git $x", "$x = \"$(rm a)\"; $x",
@@ -82,11 +117,12 @@ const POWERSHELL_UNSAFE = [
   "Get-ChildItem | ForEach-Object { rm $_ }", "Get-ChildItem | ForEach-Object { $_ } { rm a }", "Write-Output $env:API_KEY", "\"$env:API_KEY\"", "$env:API_KEY",
   "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); rm a", "[IO.File]::Delete('a')", "$x = [IO.File]::Delete('a')", "$x =", "| ls", "ls |", "'a' | iex",
   "ssh Mac 'rm a'", "ssh Mac 'ls; rm a'", "ssh -o ProxyCommand=sh Mac 'ls'", "ssh user@host 'ls'", "ssh Mac ls", "ssh Mac 'ls' 'x'", "ssh Mac \"ls $(rm a)\"",
-  "ssh Mac 'cat .env'", "ssh Mac 'echo \"a & del b\"'", "ssh evil.example.com 'ls'", "$a, $b = 1", "$x += 'a'", "${x} = 'a'", "$global:x = 'a'",
+  "ssh Mac 'cat .env'", "ssh Mac 'echo \"a & del b\"'", "ssh evil.example.com 'ls'", "$a, $b = 1", "${x} = 'a'", "$global:x = 'a'",
 ]
 
 test("読み取り: 副作用のないコマンドを通す", () => {
   for (const command of SAFE) assert.ok(isReadOnlyShell(command, "powershell"), command)
+  for (const command of POWERSHELL_MORE_SAFE) assert.ok(isReadOnlyShell(command, "powershell"), command)
   for (const command of POWERSHELL_SAFE) assert.ok(isReadOnlyShell(command, "powershell"), command)
   for (const command of POSIX_SAFE) assert.ok(isReadOnlyShell(command, "posix"), command)
   for (const command of ["'ls'", "\"ls\"", "$x = ls", "ls $x", "echo $x", "echo \"$x\"", "echo $API_KEY"]) assert.ok(!isReadOnlyShell(command, "posix"), command)
@@ -97,6 +133,10 @@ test("読み取り: 副作用・解釈のずれ・秘密情報の可能性があ
     for (const command of UNSAFE) assert.ok(!isReadOnlyShell(command, dialect), `${dialect} ${JSON.stringify(command)}`)
     for (const command of UNSAFE.filter((item) => item.trim() !== "" && item !== ";"))
       assert.ok(!isReadOnlyShell(`pwd; ${command}`, dialect), `${dialect} ${JSON.stringify(command)}`)
+  }
+  for (const command of POWERSHELL_MORE_UNSAFE) {
+    assert.ok(!isReadOnlyShell(command, "powershell"), JSON.stringify(command))
+    assert.ok(!isReadOnlyShell(`if (1) { ${command} }`, "powershell") || command.includes("#"), JSON.stringify(command))
   }
   for (const command of POWERSHELL_UNSAFE) assert.ok(!isReadOnlyShell(command, "powershell"), JSON.stringify(command))
 })

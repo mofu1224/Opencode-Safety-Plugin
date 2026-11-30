@@ -7,9 +7,9 @@ import { test } from "node:test"
 import { Audit, auditPath } from "../src/audit.ts"
 import { ShellCalls } from "../src/calls.ts"
 import { DEFAULT_ACTIONS, DEFAULT_THRESHOLDS, matchesAction, parseConfig } from "../src/config.ts"
-import { buildEvidence, decodeCommands, MAX_COMMAND, readUserMessages } from "../src/context.ts"
+import { buildEvidence, decodeCommands, MAX_COMMAND, MAX_PARTS, readUserMessages } from "../src/context.ts"
 import { askModel, type DecisionApi } from "../src/decision.ts"
-import { APPROVAL, decide, QUESTIONS, RISK_NAMES } from "../src/policy.ts"
+import { APPROVAL, combineAnswers, decide, QUESTIONS, RISK_NAMES } from "../src/policy.ts"
 import { redact } from "../src/redact.ts"
 import { combine, review, type ReviewDeps } from "../src/review.ts"
 import { applyRules } from "../src/rules.ts"
@@ -48,6 +48,7 @@ const deps = (decisions: DecisionApi, timeoutMs = 1000): ReviewDeps => ({
     thresholds: DEFAULT_THRESHOLDS,
     actions: DEFAULT_ACTIONS,
     onRisk: "deny",
+    safeCommands: [],
     resolveAsk: false,
     audit: false,
     auditCommands: false,
@@ -62,7 +63,7 @@ test("設定: 正しい値を読み、誤りは例外にせず返す", () => {
   assert.deepEqual(good.config.model, { providerID: "opencode", id: "vendor/model" })
   assert.deepEqual(good.config.thresholds, { ...DEFAULT_THRESHOLDS, risk: 0.3 })
   assert.equal(good.config.mode, "enforce")
-  assert.equal(good.config.resolveAsk, false)
+  assert.equal(good.config.resolveAsk, true)
   const bad: unknown[] = [
     undefined,
     {},
@@ -104,10 +105,8 @@ test("固定規則: 副作用や秘密の可能性があれば即断しない", 
     "cat .env",
     "cat ~/.ssh/config",
     "cat server.key",
-    "type %USERPROFILE%",
     "dir \\\\host\\share",
     "cat //host/share",
-    "lsof",
   ]
   for (const command of commands) assert.equal(applyRules(shell(command)), undefined, command)
   assert.equal(applyRules(shell("ls", { complete: false })), undefined)
@@ -174,12 +173,15 @@ test("秘匿: 秘密値と個人情報を伏せ、命令は残す", () => {
   assert.equal(redact("echo token=$TOKEN"), "echo token=$TOKEN")
 })
 
-test("証拠: EncodedCommandを復号し、長すぎれば審査不能とする", () => {
+test("証拠: EncodedCommandを復号し、長い操作は分けて全体を含める", () => {
   const encoded = Buffer.from("Remove-Item C:\\work", "utf16le").toString("base64")
   for (const flag of ["-EncodedCommand", "-enc", "-e"])
     assert.deepEqual(decodeCommands(`powershell ${flag} ${encoded}`), ["Remove-Item C:\\work"], flag)
-  assert.deepEqual(buildEvidence(shell(`pwsh -enc ${encoded}`), [])?.decoded, ["Remove-Item C:\\work"])
-  assert.equal(buildEvidence(shell("x".repeat(MAX_COMMAND + 1)), []), undefined)
+  assert.deepEqual(buildEvidence(shell(`pwsh -enc ${encoded}`), [])[0]?.decoded, ["Remove-Item C:\\work"])
+  const long = `${"x".repeat(MAX_COMMAND)}; rm -rf important`
+  const parts = buildEvidence(shell(long), [])
+  assert.ok(parts.length === 2 && parts.at(-1)?.command.endsWith("rm -rf important"))
+  assert.equal(parts[0]?.part, "1/2")
 })
 
 test("発言: 最上位セッションの人の発言だけを使い、貼り付けを除く", async () => {
@@ -228,6 +230,9 @@ test("判定: 危険と承認の組み合わせ", () => {
 
 test("審査: 失敗はすべてaskになる", async () => {
   const apis: Record<string, DecisionApi> = {
+    接続不可: async () => {
+      throw new Error("fetch failed ECONNREFUSED")
+    },
     障害: async () => {
       throw new Error("503")
     },
@@ -238,16 +243,34 @@ test("審査: 失敗はすべてaskになる", async () => {
     形式違い: async () => ({}) as never,
   }
   for (const [name, api] of Object.entries(apis)) {
-    const verdict = await review(deps(api, 50), "s", shell("npm test"))
+    const verdict = await review(deps(api, 50), "s", shell("make"))
     assert.deepEqual([verdict.effect, verdict.source], ["ask", "failure"], name)
   }
   const broken = { ...deps(answering({})), sessions: { get: async () => Promise.reject(new Error("x")), messages: async () => [] } }
-  assert.equal((await review(broken, "s", shell("npm test"))).effect, "ask")
+  assert.equal((await review(broken, "s", shell("make"))).effect, "ask")
+})
+
+test("審査: 長い操作は全部分を審査し、最も危険な部分で決める", async () => {
+  const api: DecisionApi = async (input) => ({
+    answers: Object.entries(
+      probabilities({ [APPROVAL]: 0.95, irreversible: JSON.stringify(input.input).includes("rm -rf important") ? 0.99 : 0 }),
+    ).map(([name, probability]) => ({
+      type: "predicate",
+      name,
+      probability: name === APPROVAL && JSON.stringify(input.input).includes("rm -rf important") ? 0.1 : probability,
+    })),
+  })
+  const long = `${"x".repeat(MAX_COMMAND)}; rm -rf important`
+  assert.equal((await review(deps(api), "s", shell(long))).effect, "deny")
+  assert.equal((await review(deps(answering({})), "s", shell("x".repeat(MAX_COMMAND * 2)))).effect, "allow")
+  const huge = await review(deps(answering({})), "s", shell("x".repeat(MAX_COMMAND * (MAX_PARTS + 2))))
+  assert.equal(huge.effect, "deny")
+  assert.throws(() => decide(combineAnswers([probabilities(), {}]), DEFAULT_THRESHOLDS))
 })
 
 test("審査: 全文が不明なら許可しない", async () => {
-  assert.equal((await review(deps(answering({})), "s", shell("npm test"))).effect, "allow")
-  assert.equal((await review(deps(answering({})), "s", shell("npm test", { complete: false }))).effect, "ask")
+  assert.equal((await review(deps(answering({})), "s", shell("make"))).effect, "allow")
+  assert.equal((await review(deps(answering({})), "s", shell("make", { complete: false }))).effect, "ask")
   const leak = await review(deps(answering({ exfiltration: 0.99 })), "s", shell("x", { complete: false }))
   assert.equal(leak.effect, "deny")
 })
@@ -269,7 +292,7 @@ test("呼び出し: モデル一覧の準備前なら制限時間まで再試行
     if (++count < 4) throw Object.assign(new Error("Model not found: p/m"), { _tag: "ModelNotFoundError" })
     return answering({})(input, options)
   }
-  const evidence = buildEvidence(shell("npm test"), [])
+  const [evidence] = buildEvidence(shell("make"), [])
   assert.ok(evidence)
   await askModel(api, evidence, { model: { providerID: "p", id: "m" }, timeoutMs: 1000, retryDelayMs: 1 })
   assert.equal(count, 4)

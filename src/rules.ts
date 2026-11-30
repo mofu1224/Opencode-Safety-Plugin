@@ -1,4 +1,4 @@
-import { isReadOnlyMcp, isReadOnlyShell } from "./readonly.ts"
+import { isSafeMcp, isSafeShell } from "./readonly.ts"
 import type { Operation, Verdict } from "./types.ts"
 
 /** 起動元が何であっても実行させない操作。断片の先頭だけを見る（文字列としての言及を誤検出しない）。 */
@@ -21,14 +21,14 @@ const FORBIDDEN: readonly { readonly pattern: RegExp; readonly reason: string }[
 ]
 
 /** モデルを通さずに決められる操作だけ、判定を返す。 */
-export function applyRules(operation: Operation): Verdict | undefined {
-  const allow: Verdict = { effect: "allow", reason: "固定規則: 読み取りなど副作用のない操作", source: "rule" }
+export function applyRules(operation: Operation, safeCommands: readonly string[] = []): Verdict | undefined {
+  const allow: Verdict = { effect: "allow", reason: "固定規則: 登録済みの安全な操作", source: "rule" }
   if (operation.action !== "shell")
-    return operation.complete && isReadOnlyMcp(operation.action, operation.content) ? allow : undefined
+    return operation.complete && isSafeMcp(operation.action, operation.content, safeCommands) ? allow : undefined
 
   for (const segment of [operation.content, ...operation.segments]) {
     const hit = FORBIDDEN.find((rule) => rule.pattern.test(segment.trim()))
     if (hit) return { effect: "deny", reason: `固定規則: ${hit.reason}`, source: "rule" }
   }
-  return operation.complete && operation.shell && isReadOnlyShell(operation.content, operation.shell) ? allow : undefined
+  return operation.complete && operation.shell && isSafeShell(operation.content, operation.shell, safeCommands) ? allow : undefined
 }

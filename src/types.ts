@@ -28,4 +28,6 @@ export interface Evidence {
   readonly decoded: readonly string[]
   readonly directory: string
   readonly userMessages: readonly string[]
+  /** 長い操作を分けたときの位置。 */
+  readonly part?: string
 }

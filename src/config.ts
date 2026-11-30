@@ -14,9 +14,11 @@ export interface Config {
   readonly timeoutMs: number
   readonly thresholds: Thresholds
   readonly actions: readonly string[]
+  /** モデルを通さずに許可する、個別に登録したコマンド（全体が一致するもの）。 */
+  readonly safeCommands: readonly string[]
   /** 危険で承認のない操作をどうするか。ask にすると人に確認する。 */
   readonly onRisk: "deny" | "ask"
-  /** 元の判定が ask の操作を、審査結果で allow に変えてよいか。 */
+  /** 権限設定が ask の操作も、人に確認せずモデルに判断させるか。 */
   readonly resolveAsk: boolean
   readonly audit: boolean
   /** 監査記録に秘匿済みのコマンドを残すか。 */
@@ -57,6 +59,7 @@ const KEYS = new Set([
   "thresholds",
   "actions",
   "onRisk",
+  "safeCommands",
   "resolveAsk",
   "audit",
   "auditCommands",
@@ -72,11 +75,13 @@ export function parseConfig(options: unknown): ConfigResult {
   const unknown = Object.keys(options).find((key) => !KEYS.has(key))
   if (unknown !== undefined) return fail(`未知の設定項目です: ${unknown}`)
 
-  const { model, mode = "enforce", timeoutMs = 8000, onRisk = "deny", thresholds = {}, actions = DEFAULT_ACTIONS } = options
+  const { model, mode = "enforce", timeoutMs = 8000, onRisk = "deny", safeCommands = [], thresholds = {}, actions = DEFAULT_ACTIONS } = options
   if (typeof model !== "string") return fail("model を provider/model の形式で指定してください")
   const slash = model.indexOf("/")
   if (slash <= 0 || slash === model.length - 1) return fail("model を provider/model の形式で指定してください")
   if (mode !== "enforce" && mode !== "observe") return fail("mode は enforce か observe です")
+  if (!Array.isArray(safeCommands) || !safeCommands.every((item) => typeof item === "string" && item.trim() !== ""))
+    return fail("safeCommands は空でない文字列の配列です")
   if (onRisk !== "deny" && onRisk !== "ask") return fail("onRisk は deny か ask です")
   if (typeof timeoutMs !== "number" || !(timeoutMs >= 500 && timeoutMs <= 60_000))
     return fail("timeoutMs は 500〜60000 です")
@@ -107,7 +112,8 @@ export function parseConfig(options: unknown): ConfigResult {
       thresholds: { ...DEFAULT_THRESHOLDS, ...(thresholds as Partial<Thresholds>) },
       actions: actions as string[],
       onRisk,
-      resolveAsk: options.resolveAsk === true,
+      safeCommands: safeCommands as string[],
+      resolveAsk: options.resolveAsk !== false,
       audit: options.audit !== false,
       auditCommands: options.auditCommands === true,
     },

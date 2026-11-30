@@ -2,7 +2,10 @@ import { Buffer } from "node:buffer"
 import { redact } from "./redact.ts"
 import type { Evidence, Operation } from "./types.ts"
 
-export const MAX_COMMAND = 40_000
+export const MAX_COMMAND = 30_000
+/** これより多く分けることになる操作は受け付けない。 */
+export const MAX_PARTS = 8
+const OVERLAP = 1_000
 const MAX_MESSAGE = 4_000
 const MAX_MESSAGES_TOTAL = 12_000
 const MAX_MESSAGES = 6
@@ -53,16 +56,30 @@ function stripInjected(text: string): string {
     .trim()
 }
 
-/** 審査に渡す証拠。長すぎるときは、切り詰めて見落とすより審査不能として扱う。 */
-export function buildEvidence(operation: Operation, userMessages: readonly string[]): Evidence | undefined {
-  const decoded = decodeCommands(operation.content)
-  const length = operation.content.length + decoded.reduce((sum, text) => sum + text.length, 0)
-  if (length > MAX_COMMAND) return undefined
-  return {
+/** 審査に渡す証拠。長い操作は重なりを持たせて分け、全体を審査する。 */
+export function buildEvidence(operation: Operation, userMessages: readonly string[]): Evidence[] {
+  const decoded = decodeCommands(operation.content).map(redact)
+  // 分割で秘密値の形が崩れないよう、先に伏せる。
+  const pieces = [redact(operation.content), ...decoded].flatMap(split)
+  const whole = pieces.length === decoded.length + 1 && pieces.reduce((sum, text) => sum + text.length, 0) <= MAX_COMMAND
+  // モデルの回答は項目の順序にも左右されるため、順序を変えたら評価し直す。
+  const build = (command: string, texts: readonly string[], part?: string): Evidence => ({
     action: operation.action,
-    command: redact(operation.content),
-    decoded: decoded.map(redact),
+    command,
+    decoded: texts,
     directory: redact(operation.directory),
     userMessages: userMessages.map(redact),
+    ...(part === undefined ? {} : { part }),
+  })
+  if (whole) return [build(pieces[0] as string, decoded)]
+  return pieces.map((command, index) => build(command, [], `${index + 1}/${pieces.length}`))
+}
+function split(text: string): string[] {
+  if (text.length <= MAX_COMMAND) return [text]
+  const result: string[] = []
+  for (let at = 0; at < text.length; at += MAX_COMMAND - OVERLAP) {
+    result.push(text.slice(at, at + MAX_COMMAND))
+    if (at + MAX_COMMAND >= text.length) break
   }
+  return result
 }

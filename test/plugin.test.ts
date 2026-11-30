@@ -75,7 +75,7 @@ async function load(options: unknown, behavior: Options = {}) {
 const model = "p/m"
 
 test("強制: 審査結果を権限に反映する", async () => {
-  assert.equal((await (await load({ model, audit: false })).evaluate("npm test")).effect, "allow")
+  assert.equal((await (await load({ model, audit: false })).evaluate("make")).effect, "allow")
   const risky = await load({ model, audit: false }, { probabilities: { irreversible: 0.9 } })
   const denied = await risky.evaluate("git push --force")
   assert.equal(denied.effect, "deny")
@@ -88,17 +88,17 @@ test("強制: 審査結果を権限に反映する", async () => {
 
 test("強制: 設定のdenyと対象外の操作では審査しない", async () => {
   const loaded = await load({ model, audit: false })
-  assert.equal((await loaded.evaluate("npm test", "deny")).effect, "deny")
+  assert.equal((await loaded.evaluate("make", "deny")).effect, "deny")
   assert.equal((await loaded.evaluate("a.txt", "allow", "read")).effect, "allow")
   assert.equal(loaded.calls(), 0)
 })
 
-test("強制: askの操作を許可に変えるのはresolveAskのときだけ", async () => {
-  assert.equal((await (await load({ model, audit: false })).evaluate("npm test", "ask")).effect, "ask")
-  const resolving = await load({ model, audit: false, resolveAsk: true })
-  assert.equal((await resolving.evaluate("npm test", "ask")).effect, "allow")
-  const failing = await load({ model, audit: false, resolveAsk: true }, { error: "503" })
-  assert.equal((await failing.evaluate("npm test", "ask")).effect, "ask")
+test("強制: askの操作もモデルに任せ、resolveAskをfalseにすると人に確認する", async () => {
+  assert.equal((await (await load({ model, audit: false, resolveAsk: false })).evaluate("make", "ask")).effect, "ask")
+  const resolving = await load({ model, audit: false })
+  assert.equal((await resolving.evaluate("make", "ask")).effect, "allow")
+  const failing = await load({ model, audit: false }, { error: "503" })
+  assert.equal((await failing.evaluate("make", "ask")).effect, "ask")
 })
 
 test("強制: 読み取りと通常の編集はモデルを呼ばない", async () => {
@@ -112,7 +112,7 @@ test("強制: 読み取りと通常の編集はモデルを呼ばない", async 
 
 test("障害: 審査できなければ確認になる", async () => {
   const loaded = await load({ model, audit: false }, { error: "503" })
-  const event = await loaded.evaluate("npm test")
+  const event = await loaded.evaluate("make")
   assert.equal(event.effect, "ask")
   assert.match(event.message ?? "", /審査できませんでした/)
 })
@@ -120,9 +120,9 @@ test("障害: 審査できなければ確認になる", async () => {
 test("設定の誤り: 対象の操作をすべて確認へ回す", async () => {
   for (const options of [{}, undefined, { model, typo: 1 }]) {
     const loaded = await load(options)
-    assert.equal((await loaded.evaluate("npm test")).effect, "ask")
+    assert.equal((await loaded.evaluate("make")).effect, "ask")
     assert.equal((await loaded.evaluate("a.txt", "allow", "read")).effect, "allow")
-    assert.equal((await loaded.evaluate("npm test", "deny")).effect, "deny")
+    assert.equal((await loaded.evaluate("make", "deny")).effect, "deny")
   }
 })
 
