@@ -36,6 +36,14 @@ OpenCode V2がコマンドを実行する前に、意思決定モデル（System
 opencode api get "/api/model?types=decision"
 ```
 
+## 配置
+
+```sh
+npm run deploy
+```
+
+検査に通った版を `~/.local/share/opencode-safety-plugin/<版>-<ハッシュ>` へ写します。開発フォルダを直接 `package` に指定すると、編集のたびに再読込されて読み込みに失敗し、無審査になることがあります。
+
 ## 設定
 
 `opencode.json` の `plugins` に追加します。パスは設定ファイルからの相対で指定できます。
@@ -45,7 +53,7 @@ opencode api get "/api/model?types=decision"
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
     {
-      "package": "../path/to/Opencode-Safety-Plugin",
+      "package": "../../.local/share/opencode-safety-plugin/<版>-<ハッシュ>",
       "options": {
         "model": "openrouter/liquid/d1.2-ultra",
         "mode": "observe"

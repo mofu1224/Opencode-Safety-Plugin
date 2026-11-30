@@ -160,7 +160,7 @@ test("読み取り: MCPは操作の種類とパスで決める", () => {
 test("保護: Gitと審査の設定だけを対象にする", () => {
   const paths = [
     ".git/config", "a/.git/hooks/pre-commit", ".git", "C:\\r\\.git\\config", "/home/a/.gitconfig", "opencode.json", "a/.opencode/plugins/x.ts",
-    "/home/a/.config/opencode/opencode.jsonc", "/home/a/.ssh/config", "/home/a/.zshrc", "E:/x/Opencode-Safety-Plugin/src/policy.ts",
+    "/home/a/.config/opencode/opencode.jsonc", "/home/a/.ssh/config", "/home/a/.zshrc", "E:/x/Opencode-Safety-Plugin/src/policy.ts", "/home/a/.local/share/opencode-safety-plugin/1.2.0-abc/src/index.ts",
   ]
   for (const path of paths) assert.ok(isProtectedPath(path), path)
   for (const path of ["src/a.ts", ".gitignore", "README.md", "config/git.ts", ".github/workflows/a.yml"])

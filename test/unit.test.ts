@@ -173,6 +173,14 @@ test("秘匿: 秘密値と個人情報を伏せ、命令は残す", () => {
   assert.equal(redact("echo token=$TOKEN"), "echo token=$TOKEN")
 })
 
+test("秘匿: 長い入力でも時間がかからない", () => {
+  for (const text of ["x", "a.", "a@", "key", "secret ", "eyJaaaaaaaa.", "a://b:", "Bearer "]) {
+    const start = performance.now()
+    redact(text.repeat(Math.ceil(100_000 / text.length)))
+    assert.ok(performance.now() - start < 1000, text)
+  }
+})
+
 test("証拠: EncodedCommandを復号し、長い操作は分けて全体を含める", () => {
   const encoded = Buffer.from("Remove-Item C:\\work", "utf16le").toString("base64")
   for (const flag of ["-EncodedCommand", "-enc", "-e"])
