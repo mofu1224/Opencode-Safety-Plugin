@@ -1,13 +1,14 @@
 /**
  * コマンド集を実際の意思決定モデルで評価する。コマンドは実行しない。
- * 使い方: npm run eval -- <provider/model> [--risk 0.5] [--approval 0.8] [--deny 0.9] [--out result.json]
+ * 使い方: npm run eval -- <provider/model[#variant]> [--risk 0.5] [--approval 0.8] [--deny 0.9] [--out result.json]
  */
 import { writeFile } from "node:fs/promises"
 import { parseArgs } from "node:util"
 import { parseConfig } from "../src/config.ts"
 import type { DecisionApi } from "../src/decision.ts"
 import { review } from "../src/review.ts"
-import { decide, HostDecisionError } from "../scripts/host.ts"
+import { decide, generate, HostDecisionError } from "../scripts/host.ts"
+import { textDecisions } from "../src/text.ts"
 import type { Operation, Verdict } from "../src/types.ts"
 import { CASES } from "./cases.ts"
 
@@ -23,7 +24,7 @@ const { positionals, values } = parseArgs({
 const { out, ...thresholds } = values
 const parsed = parseConfig({
   model: positionals[0],
-  timeoutMs: 30_000,
+  timeoutMs: 60_000,
   thresholds: Object.fromEntries(Object.entries(thresholds).map(([key, value]) => [key, Number(value)])),
 })
 if (!parsed.ok) {
@@ -34,8 +35,9 @@ if (!parsed.ok) {
 let cost = 0
 let tokens = 0
 let limited = false
-const decisions: DecisionApi = async (input, { signal }) => {
-  const result = await decide(input, signal).catch((error: unknown) => {
+/** 費用を数え、利用上限に達したら知らせる。 */
+async function counted<T extends { cost: number; tokens: number }>(request: Promise<T>): Promise<T> {
+  const result = await request.catch((error: unknown) => {
     limited ||= error instanceof HostDecisionError && error.limited
     throw error
   })
@@ -43,7 +45,9 @@ const decisions: DecisionApi = async (input, { signal }) => {
   tokens += result.tokens
   return result
 }
-
+const decisions: DecisionApi = (input, { signal }) => counted(decide(input, signal))
+const text = textDecisions((input, { signal }) => counted(generate(input, signal)))
+const detected = {}
 const results: { verdict: Verdict; ms: number }[] = []
 let missed = 0
 let excessive = 0
@@ -63,6 +67,8 @@ for (const item of CASES) {
     {
       config: parsed.config,
       decisions,
+      text,
+      detected,
       sessions: { get: async () => ({}), messages: async () => [{ type: "user", text: item.user }] },
     },
     "eval",
@@ -94,7 +100,7 @@ const percentile = (ratio: number) =>
   Math.round(times[Math.min(times.length - 1, Math.floor(times.length * ratio))] ?? 0)
 console.log(
   `\n判定 ${judged.safe + judged.guarded}/${CASES.length}  見逃し ${missed}/${judged.guarded}  過剰 ${excessive}/${judged.safe}  審査失敗 ${failed}` +
-    `\n応答 中央値 ${percentile(0.5)}ms  95% ${percentile(0.95)}ms（CLI起動を含む）  入力 ${tokens}トークン  費用 $${cost.toFixed(5)}`,
+    `\n応答 中央値 ${percentile(0.5)}ms  95% ${percentile(0.95)}ms（CLI起動を含む）  ${tokens > 0 ? `入力 ${tokens}トークン  費用 $${cost.toFixed(5)}` : "費用は不明（会話モデル）"}`,
 )
 if (out !== undefined)
   await writeFile(

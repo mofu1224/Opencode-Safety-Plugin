@@ -8,6 +8,7 @@ import { redact } from "./redact.ts"
 import { combine, describe, failure, review, type ReviewDeps } from "./review.ts"
 import { isProtectedPath } from "./safe/sensitive.ts"
 import { oneLine, STATUS_RPC, type Status } from "./status.ts"
+import { textDecisions } from "./text.ts"
 
 /** 終了時に、実行中の審査と記録を待つ上限。 */
 const CLEANUP_MS = 10_000
@@ -50,7 +51,7 @@ const plugin: Plugin.Plugin = {
     }
 
     const { config } = parsed
-    const model = `${config.model.providerID}/${config.model.id}`
+    const model = String(ctx.options.model)
     const calls = new ShellCalls()
     const pending = new Set<Promise<unknown>>()
     const track = (promise: Promise<unknown>) => {
@@ -60,11 +61,18 @@ const plugin: Plugin.Plugin = {
     const audit = config.audit ? new Audit(auditPath(), config.auditCommands) : undefined
     const deps: ReviewDeps = {
       config,
-      decisions: (async (input, options) =>
-        ctx.experimental.generate.decisions(
-          input as Parameters<typeof ctx.experimental.generate.decisions>[0],
-          options,
-        )) as DecisionApi,
+      detected: {},
+      decisions: (async (input, options) => {
+        const generate = ctx.experimental.generate
+        // 意思決定APIの無い版では、会話モデルとして尋ねる。
+        if (typeof generate.decisions !== "function")
+          throw Object.assign(new Error("意思決定APIがありません"), { _tag: "UnsupportedModelError" })
+        return generate.decisions(input as Parameters<typeof generate.decisions>[0], options)
+      }) as DecisionApi,
+      text: textDecisions(async (input, options) => {
+        const generate = (ctx.experimental as Partial<typeof ctx.experimental> | undefined)?.generate ?? ctx.generate
+        return generate.text(input as Parameters<typeof generate.text>[0], options)
+      }),
       sessions: {
         get: async (sessionID) => ctx.session.get({ sessionID }),
         messages: async (sessionID) => ctx.session.context({ sessionID }),

@@ -44,6 +44,7 @@ const deps = (decisions: DecisionApi, timeoutMs = 1000): ReviewDeps => ({
   config: {
     mode: "enforce",
     model: { providerID: "p", id: "m" },
+    method: "decision",
     timeoutMs,
     thresholds: DEFAULT_THRESHOLDS,
     actions: DEFAULT_ACTIONS,
@@ -54,6 +55,8 @@ const deps = (decisions: DecisionApi, timeoutMs = 1000): ReviewDeps => ({
     auditCommands: false,
   },
   decisions,
+  text: () => Promise.reject(new Error("text")),
+  detected: {},
   sessions: { get: async () => ({}), messages: async () => [] },
 })
 

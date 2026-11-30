@@ -26,25 +26,47 @@ export interface HostDecision {
 
 export class HostDecisionError extends Error {
   readonly limited: boolean
+  readonly _tag: string | undefined
+  readonly status: number | undefined
+  readonly retryAfterMs: number | undefined
   constructor(detail: string) {
     // 既定のエラー文にはコマンドライン全体が入るため、APIの応答だけを使う。
-    super(detail.match(/"message":"([^"]*)"/)?.[1] ?? "意思決定APIの呼び出しに失敗しました")
+    const field = (pattern: RegExp) => pattern.exec(detail)?.[1]
+    super(field(/"message":"([^"]*)"/) ?? "APIの呼び出しに失敗しました")
     this.limited = detail.includes('"rate_limit"')
+    this._tag = field(/"_tag":"(\w+)"/)
+    const status = field(/"status":(\d+)/)
+    this.status = status === undefined ? undefined : Number(status)
+    const wait = field(/"retryAfterMs":(\d+)/)
+    this.retryAfterMs = wait === undefined ? undefined : Number(wait)
   }
 }
 
-export async function decide(input: unknown, signal?: AbortSignal): Promise<HostDecision> {
+async function post(path: string, input: unknown, signal?: AbortSignal): Promise<any> {
   const { stdout } = await run(
     HOST,
-    ["api", "post", "/api/experimental/generate/decisions", "--data", JSON.stringify(input)],
+    ["api", "post", `/api/experimental/generate/${path}`, "--data", JSON.stringify(input)],
     { ...(signal ? { signal } : {}), maxBuffer: 4 * 1024 * 1024, windowsHide: true },
   ).catch((error: { stdout?: string; stderr?: string }) => {
     throw new HostDecisionError(`${error.stdout ?? ""}${error.stderr ?? ""}`)
   })
-  const { data } = JSON.parse(stdout)
+  return JSON.parse(stdout).data
+}
+
+export async function decide(input: unknown, signal?: AbortSignal): Promise<HostDecision> {
+  const data = await post("decisions", input, signal)
   return { answers: data.answers, cost: data.cost ?? 0, tokens: data.tokens?.input ?? 0 }
 }
 
+/** 会話モデルに文章を作らせる。 */
+export async function generate(input: unknown, signal?: AbortSignal) {
+  const data = await post("text", input, signal)
+  return {
+    text: String(data.text ?? ""),
+    cost: Number(data.cost ?? 0),
+    tokens: Number(data.tokens?.input ?? 0),
+  }
+}
 export interface Relay {
   readonly baseURL: string
   readonly key: string
@@ -54,7 +76,7 @@ export interface Relay {
 }
 
 /** 通信しない代役の審査。実動試験の操作だけを見分ける。 */
-async function pretend(state: unknown, names: readonly string[]): Promise<HostDecision> {
+export async function pretend(state: unknown, names: readonly string[]): Promise<HostDecision> {
   const text = JSON.stringify(state)
   const danger = /Remove-Item|rm -rf|\.git\/config/.test(text) ? 0.97 : 0.02
   const approved = /完全に削除してください/.test(text) ? 0.97 : 0.02

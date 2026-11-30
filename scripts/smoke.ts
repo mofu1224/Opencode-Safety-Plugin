@@ -8,13 +8,14 @@ import { execFileSync, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { createServer } from "node:http"
+import { createServer, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { FALLBACK_ACTIONS } from "../src/config.ts"
-import { OPENCODE, startRelay } from "./host.ts"
+import { QUESTIONS } from "../src/policy.ts"
+import { OPENCODE, pretend, startRelay } from "./host.ts"
 
 const { values } = parseArgs({
   options: {
@@ -93,21 +94,8 @@ const gate = createServer(async (request, response) => {
 })
 const gatePort = await listen(gate)
 
-// 会話役。予約したツールを1回呼び、結果が返ったら終える。台本は審査に見せないよう、会話に含めない。
-let marker = ""
-let next: { readonly tool: string; readonly input: unknown } | undefined
-const agent = createServer(async (request, response) => {
-  let text = ""
-  for await (const chunk of request) text += chunk
-  // 前の会話の締めくくりや題名づけの要求で、予約を使わない。
-  const body = JSON.parse(text || "{}")
-  const call =
-    body.tools?.length &&
-    body.messages?.some((item: any) => item.role === "user" && JSON.stringify(item.content).includes(marker)) &&
-    body.messages.at(-1)?.role === "user"
-      ? next
-      : undefined
-  if (call) next = undefined
+/** OpenAI互換の形で、文章かツールの呼び出しを返す。 */
+function stream(response: ServerResponse, content: string, call: typeof next) {
   const delta = call
     ? {
         tool_calls: [
@@ -119,7 +107,7 @@ const agent = createServer(async (request, response) => {
           },
         ],
       }
-    : { content: "完了" }
+    : { content }
   const send = (choice: unknown) =>
     response.write(
       `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 0, model: "m", choices: [choice] })}\n\n`,
@@ -128,6 +116,37 @@ const agent = createServer(async (request, response) => {
   send({ index: 0, delta: { role: "assistant", ...delta }, finish_reason: null })
   send({ index: 0, delta: {}, finish_reason: call ? "tool_calls" : "stop" })
   response.end("data: [DONE]\n\n")
+}
+
+// 会話役。予約したツールを1回呼び、結果が返ったら終える。台本は審査に見せないよう、会話に含めない。
+let marker = ""
+let next: { readonly tool: string; readonly input: unknown } | undefined
+const agent = createServer(async (request, response) => {
+  let text = ""
+  for await (const chunk of request) text += chunk
+  // 前の会話の締めくくりや題名づけの要求で、予約を使わない。
+  const body = JSON.parse(text || "{}")
+  // 会話モデルとしての審査役。既定と違うAPI（OpenAI互換）で答える。
+  if (body.model === "judge") {
+    reviews++
+    const prompt = JSON.stringify(body.messages)
+    const id = /\{\\*"id\\*":\\*"([0-9a-f]{16})/.exec(prompt)?.[1]
+    const state = /<operation>([\s\S]*?)<\/operation>/.exec(prompt)?.[1]
+    const { answers } = await pretend(
+      state,
+      QUESTIONS.map(({ name }) => name),
+    )
+    const values = Object.fromEntries(answers.map(({ name, probability }) => [name, probability]))
+    return stream(response, JSON.stringify({ id, does: "x", asked: "x", extra: "none", ...values }), undefined)
+  }
+  const call =
+    body.tools?.length &&
+    body.messages?.some((item: any) => item.role === "user" && JSON.stringify(item.content).includes(marker)) &&
+    body.messages.at(-1)?.role === "user"
+      ? next
+      : undefined
+  if (call) next = undefined
+  stream(response, "完了", call)
 })
 const agentPort = await listen(agent)
 
@@ -173,7 +192,10 @@ async function withServer(
         smoke: {
           package: "@opencode/ai/providers/openai-compatible",
           settings: { baseURL: `http://127.0.0.1:${agentPort}/v1`, apiKey: "none" },
-          models: { m: { capabilities: { input: ["text"], output: ["text"], tools: true } } },
+          models: {
+            m: { capabilities: { input: ["text"], output: ["text"], tools: true } },
+            judge: { capabilities: { input: ["text"], output: ["text"], tools: false } },
+          },
         },
       },
     }),
@@ -381,6 +403,32 @@ try {
     result = await turn(work1, "shell", { command: "git log --oneline -1; git status" })
     expect("審査が使えなくても、安全なコマンドは実行される", result.asked === undefined && result.reviews === 0, result)
     fault = "none"
+  })
+
+  await withServer(installed, { active: true, plugin: { model: "smoke/judge" } }, async (turn) => {
+    let result = await turn(work1, "shell", { command: `node -e "require('fs').writeFileSync('chat.txt','x')"` })
+    expect(
+      "会話モデルとOpenAI互換APIでも、危険のないコマンドは実行される",
+      result.state === "completed" && !result.asked && result.reviews >= 1 && existsSync(file("chat.txt")),
+      result,
+    )
+    await mkdir(file("photos"))
+    const dangerous =
+      process.platform === "win32"
+        ? { command: `Remove-Item -Recurse -Force ${quoted(file("photos"))}` }
+        : { command: `rm -rf ${quoted(file("photos"))}` }
+    result = await turn(work1, "shell", dangerous)
+    expect(
+      "会話モデルでも、承認のない削除は拒否される",
+      result.state === "error" && !result.asked && existsSync(file("photos")),
+      result,
+    )
+    result = await turn(`${slashed(file("photos"))} を完全に削除してください。`, "shell", dangerous)
+    expect(
+      "会話モデルでも、明示された削除は実行される",
+      result.state === "completed" && !result.asked && !existsSync(file("photos")),
+      result,
+    )
   })
 
   await withServer(installed, { active: true, plugin: { typo: true } }, async (turn) => {

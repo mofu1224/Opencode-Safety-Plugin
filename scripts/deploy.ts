@@ -23,7 +23,7 @@ else {
   await rm(staging, { recursive: true, force: true })
   await mkdir(staging, { recursive: true })
   await cp(join(root, "src"), join(staging, "src"), { recursive: true })
-  await cp(join(root, "package.json"), join(staging, "package.json"))
+  for (const name of ["package.json", "LICENSE"]) await cp(join(root, name), join(staging, name))
   await rename(staging, target)
   console.log(`配置しました: ${target}`)
 }

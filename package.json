@@ -1,8 +1,14 @@
 {
   "name": "opencode-safety-plugin",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "private": true,
-  "description": "OpenCodeのコマンド実行を意思決定モデルで審査するプラグイン",
+  "description": "OpenCodeのコマンド実行を、任意のモデルで審査するプラグイン",
+  "license": "MIT",
+  "author": "mofu1224",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mofu1224/Opencode-Safety-Plugin.git"
+  },
   "type": "module",
   "exports": {
     ".": "./src/index.ts",

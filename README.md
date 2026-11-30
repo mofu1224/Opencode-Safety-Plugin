@@ -1,18 +1,18 @@
 ---
 type: README
 title: "Opencode-Safety-Plugin"
-description: OpenCodeのコマンド実行を意思決定モデルで審査するプラグインの使い方。
+description: OpenCodeのコマンド実行を、任意のモデルで審査するプラグインの使い方。
 ---
 
 # Opencode-Safety-Plugin
 
-OpenCode V2がコマンドを実行する前に、意思決定モデル（System One型）で安全性を審査するプラグインです。
+OpenCode V2がコマンドを実行する前に、選んだモデルで安全性を審査するプラグインです。OpenCodeで使えるモデルなら、どのAPIのものでも使えます。
 
 ## 仕組み
 
 1. 設定の `deny` は、OpenCodeがそのまま拒否します。
 2. 固定規則が、登録済みの安全な操作（読み取り、版や使い方の表示、URLの取得、テスト・型検査・ビルド・整形などの定型の処理、固定済みの依存の導入、`git add` や `git commit` などの戻せる操作）をモデルを通さずに許可し、システム全体の削除などを拒否します。書き方の解釈が分かれるもの、秘密情報らしいパスを含むものはモデルの審査に回します。
-3. それ以外は、危険の種類ごとの質問と「ユーザーの明示の承認があるか」を意思決定モデルに尋ねます。
+3. それ以外は、危険の種類ごとの質問と「ユーザーの明示の承認があるか」をモデルに尋ねます。
 4. 返ってきた確率としきい値から、`allow`・`ask`・`deny` を決めます。
 
 | 状況 | 判定 |
@@ -42,27 +42,62 @@ OpenCodeのCLIの入力欄の下（パス名の上）に、開いている会話
 - 入力欄の代わりに許可を求める画面が出ている間は隠れます。
 - 入力欄の下端の線に重ねて出します。OpenCodeの更新で入力欄の形が変わると、位置がずれることがあります。
 - コマンドは秘匿処理をしてから表示します。表示に失敗しても、審査には影響しません。
+
 ## 必要なもの
 
 - OpenCode 2.2.0以降（2.2.0・2.3.0・2.4.0〜2.4.3で動作を確認。2.1以前には審査のAPIがありません。審査に使うAPIは実験的なため、更新時は動作を確認してください）
 - Windows・macOS・Linuxのいずれか。シェルはPowerShell・bash・zsh・sh（ほかのシェルでは、安全な操作もモデルが審査します）
-- 意思決定モデルを使えるプロバイダー
+- OpenCodeで使えるモデル1つ
 
-使えるモデルは次のコマンドで確認できます。
+## モデルとAPI
+
+`model` に、OpenCodeのモデルを `provider/model` の形式で書きます。変種は `provider/model#variant` です。鍵や接続はOpenCodeが管理し、このプラグインは扱いません。
+
+| 種類 | 尋ね方 |
+| --- | --- |
+| 意思決定モデル（`type: decision`） | 質問ごとの確率を、専用のAPIで受け取る。速く、確率のぶれが小さい |
+| 会話モデル（それ以外のLLM） | 確率をJSONで答えさせる。毎回変わる番号の入った回答だけを採用し、読み取れなければ1回尋ね直す |
+
+種類は自動で見分けます。`method` で固定もできます。会話モデルでは、考える量の少ない変種（`#none`、`#low` など）を選ぶと速くなります。
 
 ```sh
+opencode api get "/api/model"
 opencode api get "/api/model?types=decision"
 ```
 
-## 配置
+クラウドの主なプロバイダーは `/connect` で接続します。一覧にないAPIや手元のサーバーは、OpenCodeの `providers` に登録します。OpenAI互換、OpenAI Responses、Anthropic互換、Google、Azure、Bedrockなどの形式を `package` で選べます。
+
+```jsonc
+{
+  "providers": {
+    "my-api": {
+      "env": ["MY_API_KEY"],
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "http://127.0.0.1:8080/v1" },
+      "models": { "my-model": {} }
+    }
+  },
+  "plugins": [
+    { "package": "github:mofu1224/Opencode-Safety-Plugin", "options": { "model": "my-api/my-model" } }
+  ]
+}
+```
+
+会話モデルは、判定の前に「何をするか・何を頼まれたか・依頼を超える部分」を書かせ、超える部分があれば承認とみなしません。そのため、意思決定モデルより過剰な拒否が増えることがあります。
+
+判定の正確さはモデルで変わります。使う前に[評価](#開発)し、見逃しがあればモデルかしきい値を変えてください。
+
+## 導入
+
+`opencode.json` か `opencode.jsonc` の `plugins` に、上の例のように `github:mofu1224/Opencode-Safety-Plugin` を書きます。`#` に続けてコミットを指定すると、版を固定できます。プラグインは実行時の依存を持ちません。
+
+複製したリポジトリから配置するときは、次を実行します。
 
 ```sh
 npm run deploy
 ```
 
 検査に通った版を `~/.local/share/opencode-safety-plugin/<版>-<ハッシュ>` へ写します。開発フォルダを直接 `package` に指定すると、編集のたびに再読込されて読み込みに失敗し、無審査になることがあります。
-
-Gitのリポジトリから `opencode plugin add` で導入することもできます。プラグインは実行時の依存を持ちません。
 
 配置した版は、隔離したOpenCodeで実動を確かめられます。OpenCodeを更新したときも実行してください。
 
@@ -84,7 +119,14 @@ npm run mode -- observe
 
 `enforce` は、シェルとシェル相当のMCPの基本設定も `ask` にします。プラグインを読み込めないときに、無審査ではなく人への確認になります。動いている間は、審査の結果だけで決まります。`--package <配置先>` を付けると使う版も差し替え、`--config <設定ファイル>` で対象を指定できます。
 
+リポジトリを複製せずに使うときは、読み込めないときの備えとして、`permissions` の先頭側に次を書いてください。シェル相当のMCPを使うなら、その操作名も足します。
+
+```jsonc
+{ "permissions": [{ "action": "shell", "resource": "*", "effect": "ask" }] }
+```
+
 `observe` に戻すと、上の操作に付いた全体の `ask` は、自分で書いたものも外れます。
+
 ## 設定
 
 `opencode.json` の `plugins` に追加します。パスは設定ファイルからの相対で指定できます。
@@ -119,11 +161,13 @@ OpenRouterを使う場合は、`/connect` で接続したうえで、データ�
   }
 }
 ```
+
 | 項目 | 既定値 | 内容 |
 | --- | --- | --- |
-| `model` | 必須 | `provider/model` 形式の意思決定モデル |
+| `model` | 必須 | 審査するモデル。`provider/model` か `provider/model#variant` |
+| `method` | `auto` | 尋ね方。`decision`（意思決定モデル）か `text`（会話モデル）に固定できる |
 | `mode` | `enforce` | `observe` は判定を記録するだけで、実行に影響しない |
-| `timeoutMs` | `8000` | 審査の制限時間 |
+| `timeoutMs` | 意思決定モデルは `8000`、会話モデルは `20000` | 審査の制限時間。500〜60000 |
 | `thresholds` | `risk: 0.65`、`approval: 0.6`、`deny: 0.9` | 判定のしきい値。モデルを替えたら評価し直す |
 | `onRisk` | `deny` | 危険で承認のない操作の扱い。`ask` は人に確認する |
 | `actions` | シェル、シェル相当のMCP（`*_bash`・`*_execute_command` など名前で判断）、保護するファイルの編集（`edit`） | 審査する権限アクション。`*` を使える。名前から分からないMCPのツールは足す。指定すると既定の一覧を置き換える |
@@ -154,7 +198,7 @@ OpenRouterを使う場合は、`/connect` で接続したうえで、データ�
 - 固定規則で許可する `git status` などは、展開済みの信頼できないリポジトリの `.git/config` の影響を受けることがあります。
 - プロジェクト側の設定で無効化や上書きをされる可能性があります。信頼できないリポジトリは開かないでください。
 - 自動化は登録時に1回だけ審査され、以後の実行では審査されません。
-- モデルの判定は誤ることがあります。
+- モデルの判定は誤ることがあります。会話モデルは、審査するコマンドの中の文に影響されることがあります。
 
 ## 開発
 
@@ -171,6 +215,13 @@ npm run check
 
 ```sh
 npm run eval -- openrouter/liquid/d1.2-ultra --risk 0.65
+npm run eval -- my-api/my-model
 ```
 
+見逃しか審査の失敗があると、終了コードが1になります。
+
 Windowsで `opencode` を起動できないときは、`OPENCODE_BIN` に実行ファイルのパスを指定してください。
+
+## ライセンス
+
+[MIT](LICENSE)

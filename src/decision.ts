@@ -1,11 +1,17 @@
 import { QUESTIONS, type Question } from "./policy.ts"
 import type { Evidence } from "./types.ts"
 
+export interface ModelRef {
+  readonly providerID: string
+  readonly id: string
+  readonly variant?: string
+}
+
 /** OpenCodeの実験的な意思決定APIのうち、使う部分だけ。変更の影響をこのファイルに留める。 */
 export interface DecisionApi {
   (
     input: {
-      readonly model: { readonly providerID: string; readonly id: string }
+      readonly model: ModelRef
       readonly input: readonly { readonly type: "json"; readonly value: unknown }[]
       readonly questions: readonly Question[]
     },
@@ -14,7 +20,7 @@ export interface DecisionApi {
 }
 
 export interface DecisionOptions {
-  readonly model: { readonly providerID: string; readonly id: string }
+  readonly model: ModelRef
   readonly timeoutMs: number
   /** 失敗したときの再試行の間隔。 */
   readonly retryDelayMs?: number
@@ -96,16 +102,32 @@ function hedge<T>(attempt: () => Promise<T>, afterMs: number, signal: AbortSigna
   })
 }
 
+const MAX_RETRY_AFTER_MS = 5_000
+
 function isTransient(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false
-  const { status, reason, message } = error as Record<string, unknown>
+  const { status, reason, message, retryAfterMs } = error as Record<string, unknown>
+  // 長く待つよう求められたら（無料枠切れなど）、再試行しても通らない。
+  if (typeof retryAfterMs === "number" && retryAfterMs > MAX_RETRY_AFTER_MS) return false
   if (typeof status === "number") return status === 408 || status === 429 || status >= 500
   return (
     reason === "overloaded" ||
+    reason === "invalid_answer" ||
     (typeof message === "string" &&
       /ECONN|ETIMEDOUT|EAI_AGAIN|EPIPE|fetch failed|network|socket|unable to connect|overloaded|too many requests|\b(408|429|50[0-4])\b/i.test(
         message,
       ))
+  )
+}
+
+/** この方式では使えないモデル（会話モデルに意思決定を頼んだなど）。 */
+export function isUnsupported(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false
+  const { _tag, name, message } = error as Record<string, unknown>
+  return (
+    _tag === "UnsupportedModelError" ||
+    name === "UnsupportedModelError" ||
+    (typeof message === "string" && /is a \w+ model, not a decision model/.test(message))
   )
 }
 

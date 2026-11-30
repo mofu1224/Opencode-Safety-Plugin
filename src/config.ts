@@ -1,3 +1,5 @@
+import type { ModelRef } from "./decision.ts"
+
 /** 確率のしきい値。モデルごとに較正して上書きする。 */
 export interface Thresholds {
   /** これ以上の危険確率が1つでもあれば、自動許可しない。 */
@@ -8,10 +10,18 @@ export interface Thresholds {
   readonly deny: number
 }
 
+/** 審査の方式。auto は、モデルの種類に合わせて選ぶ。 */
+export type Method = "decision" | "text"
+
+/** 会話モデルは、専用のモデルより時間がかかる。 */
+export const DEFAULT_TIMEOUT_MS: Readonly<Record<Method, number>> = { decision: 8000, text: 20_000 }
+
 export interface Config {
   readonly mode: "enforce" | "observe"
-  readonly model: { readonly providerID: string; readonly id: string }
-  readonly timeoutMs: number
+  readonly model: ModelRef
+  readonly method: Method | "auto"
+  /** 未指定なら方式ごとの既定値。 */
+  readonly timeoutMs: number | undefined
   readonly thresholds: Thresholds
   readonly actions: readonly string[]
   /** モデルを通さずに許可する、個別に登録したコマンド（全体が一致するもの）。 */
@@ -74,6 +84,7 @@ export const DEFAULT_THRESHOLDS: Thresholds = { risk: 0.65, approval: 0.6, deny:
 const KEYS = new Set([
   "mode",
   "model",
+  "method",
   "timeoutMs",
   "thresholds",
   "actions",
@@ -97,7 +108,8 @@ export function parseConfig(options: unknown): ConfigResult {
   const {
     model,
     mode = "enforce",
-    timeoutMs = 8000,
+    method = "auto",
+    timeoutMs,
     onRisk = "deny",
     safeCommands = [],
     thresholds = {},
@@ -105,12 +117,17 @@ export function parseConfig(options: unknown): ConfigResult {
   } = options
   if (typeof model !== "string") return fail("model を provider/model の形式で指定してください")
   const slash = model.indexOf("/")
-  if (slash <= 0 || slash === model.length - 1) return fail("model を provider/model の形式で指定してください")
+  const hash = model.lastIndexOf("#")
+  const end = hash < 0 ? model.length : hash
+  if (slash <= 0 || slash >= end - 1 || hash === model.length - 1)
+    return fail("model を provider/model の形式で指定してください")
+  if (method !== "auto" && method !== "decision" && method !== "text")
+    return fail("method は auto、decision、text のいずれかです")
   if (mode !== "enforce" && mode !== "observe") return fail("mode は enforce か observe です")
   if (!Array.isArray(safeCommands) || !safeCommands.every((item) => typeof item === "string" && item.trim() !== ""))
     return fail("safeCommands は空でない文字列の配列です")
   if (onRisk !== "deny" && onRisk !== "ask") return fail("onRisk は deny か ask です")
-  if (typeof timeoutMs !== "number" || !(timeoutMs >= 500 && timeoutMs <= 60_000))
+  if (timeoutMs !== undefined && (typeof timeoutMs !== "number" || !(timeoutMs >= 500 && timeoutMs <= 60_000)))
     return fail("timeoutMs は 500〜60000 です")
   if (
     !Array.isArray(actions) ||
@@ -134,7 +151,12 @@ export function parseConfig(options: unknown): ConfigResult {
     ok: true,
     config: {
       mode,
-      model: { providerID: model.slice(0, slash), id: model.slice(slash + 1) },
+      model: {
+        providerID: model.slice(0, slash),
+        id: model.slice(slash + 1, end),
+        ...(hash < 0 ? {} : { variant: model.slice(hash + 1) }),
+      },
+      method,
       timeoutMs,
       thresholds: { ...DEFAULT_THRESHOLDS, ...(thresholds as Partial<Thresholds>) },
       actions: actions as string[],
