@@ -11,6 +11,9 @@ export interface ReviewDeps {
   readonly sessions: SessionReader
 }
 
+/** モデルの審査に入ったときの知らせ。 */
+export type OnReview = () => void
+
 const failure = (reason: string): Verdict => ({
   effect: "ask",
   reason: `審査できませんでした: ${reason}`,
@@ -18,10 +21,16 @@ const failure = (reason: string): Verdict => ({
 })
 
 /** 1つの操作を審査する。失敗は必ず ask になり、例外は投げない。 */
-export async function review(deps: ReviewDeps, sessionID: string, operation: Operation): Promise<Verdict> {
+export async function review(
+  deps: ReviewDeps,
+  sessionID: string,
+  operation: Operation,
+  onReview?: OnReview,
+): Promise<Verdict> {
   try {
     const fixed = applyRules(operation, deps.config.safeCommands)
     if (fixed) return fixed
+    onReview?.()
     const evidence = buildEvidence(operation, await readUserMessages(deps.sessions, sessionID))
     if (evidence.length > MAX_PARTS)
       return { effect: "deny", reason: "操作が長すぎて内容を審査できません。分けて実行してください", source: "rule" }

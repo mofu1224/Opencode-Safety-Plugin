@@ -1,6 +1,9 @@
 import { Plugin } from "@opencode/plugin"
+import { randomUUID } from "node:crypto"
 import { Audit, auditPath } from "./audit.ts"
 import { ShellCalls } from "./calls.ts"
+import { redact } from "./redact.ts"
+import { oneLine, STATUS_RPC, type Status } from "./status.ts"
 import { DEFAULT_ACTIONS, matchesAction, parseConfig } from "./config.ts"
 import type { DecisionApi } from "./decision.ts"
 import { isProtectedPath } from "./safe/sensitive.ts"
@@ -44,6 +47,13 @@ export default Plugin.define({
       },
     }
 
+    // 画面への通知。使えない版や失敗でも、審査には影響させない。
+    const channel = await Promise.resolve()
+      .then(() => ctx.rpc.register(STATUS_RPC, {}))
+      .catch(() => undefined)
+    const notify = (status: Status) =>
+      void Promise.resolve(channel?.events.emit("changed", { ...status })).catch(() => {})
+
     await ctx.tool.hook("execute.before", (event) => {
       if (event.tool === "shell") calls.start(event.sessionID, event.id, event.input)
     })
@@ -60,8 +70,19 @@ export default Plugin.define({
       const operation = calls.resolve(event, ctx.location.directory)
       const run = async () => {
         const start = performance.now()
-        const verdict = await review(deps, event.sessionID, operation)
+        const base = {
+          id: randomUUID(),
+          sessionID: event.sessionID,
+          action: operation.action,
+          command: channel ? oneLine(redact(operation.content)) : "",
+          mode: config.mode,
+        }
+        const verdict = await review(deps, event.sessionID, operation, () =>
+          notify({ ...base, state: "reviewing", reason: "", source: "", elapsedMs: 0 }),
+        )
         const elapsedMs = Math.round(performance.now() - start)
+        const state = config.mode === "observe" ? verdict.effect : combine(original, verdict, config.resolveAsk)
+        notify({ ...base, state, reason: oneLine(verdict.reason), source: verdict.source, elapsedMs })
         if (audit) track(audit.write({ operation, verdict, mode: config.mode, model, original, elapsedMs }))
         return verdict
       }

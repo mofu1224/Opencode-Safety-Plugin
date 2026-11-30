@@ -25,11 +25,13 @@ interface Options {
   readonly probabilities?: Record<string, number>
   readonly delayMs?: number
   readonly error?: string
+  readonly rpc?: "missing" | "broken"
 }
 
 async function load(options: unknown, behavior: Options = {}) {
   const hooks = new Map<string, Hook>()
   let calls = 0
+  const statuses: any[] = []
   const domain = (name: string) => ({
     hook: async (event: string, callback: Hook) => {
       hooks.set(`${name}.${event}`, callback)
@@ -42,6 +44,20 @@ async function load(options: unknown, behavior: Options = {}) {
     tool: domain("tool"),
     permission: domain("permission"),
     shell: domain("shell"),
+    ...(behavior.rpc === "missing"
+      ? {}
+      : {
+          rpc: {
+            register: async () => ({
+              events: {
+                emit: async (_name: string, data: unknown) => {
+                  if (behavior.rpc === "broken") throw new Error("rpc")
+                  statuses.push(data)
+                },
+              },
+            }),
+          },
+        }),
     session: { get: async () => ({}), context: async () => [{ type: "user", text: "お願いします" }] },
     experimental: {
       generate: {
@@ -69,7 +85,7 @@ async function load(options: unknown, behavior: Options = {}) {
     hooks.get("tool.execute.after")?.({ tool: "shell", sessionID: "s", id: "c" })
     return event as { effect: string; message?: string }
   }
-  return { evaluate, cleanup, calls: () => calls }
+  return { evaluate, cleanup, calls: () => calls, statuses }
 }
 
 const model = "p/m"
@@ -136,4 +152,23 @@ test("観察: 実行を待たせず変えず、終了時に記録を書き終え
   await loaded.cleanup?.()
   const entry = JSON.parse(await readFile(join(state, "opencode-safety-plugin", "audit.jsonl"), "utf8"))
   assert.deepEqual([entry.effect, entry.mode, entry.command], ["deny", "observe", undefined])
+})
+
+test("通知: 審査の開始と結果を知らせ、秘密値は伏せる", async () => {
+  const loaded = await load({ model, audit: false }, { probabilities: { irreversible: 0.9 } })
+  await loaded.evaluate("git push --force --token abcdefgh12345")
+  await loaded.evaluate("git status")
+  const seen = loaded.statuses.map(({ state, source }) => `${state}/${source}`)
+  assert.deepEqual(seen, ["reviewing/", "deny/model", "allow/rule"])
+  assert.equal(loaded.statuses[0].id, loaded.statuses[1].id)
+  assert.match(loaded.statuses[1].reason, /元に戻せない変更/)
+  assert.ok(!JSON.stringify(loaded.statuses).includes("abcdefgh12345"))
+})
+
+test("通知: 使えなくても失敗しても、審査は変わらない", async () => {
+  for (const rpc of ["missing", "broken"] as const) {
+    const loaded = await load({ model, audit: false }, { probabilities: { irreversible: 0.9 }, rpc })
+    assert.equal((await loaded.evaluate("git push --force")).effect, "deny")
+    assert.equal((await loaded.evaluate("git status")).effect, "allow")
+  }
 })
