@@ -22,12 +22,18 @@ export interface Operation {
   readonly shell: "powershell" | "posix" | undefined
 }
 
+/** 何への返事かが分かる発言。inReplyTo はエージェントの文で、ユーザーの言葉ではない。 */
+export interface Reply {
+  readonly inReplyTo: string
+  readonly reply: string
+}
+
 export interface Evidence {
   readonly action: string
   readonly command: string
   readonly decoded: readonly string[]
   readonly directory: string
-  readonly userMessages: readonly string[]
+  readonly userMessages: readonly (string | Reply)[]
   /** 長い操作を分けたときの位置。 */
   readonly part?: string
 }

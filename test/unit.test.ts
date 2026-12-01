@@ -215,7 +215,86 @@ test("発言: 最上位セッションの人の発言だけを使い、貼り付
   const result = await readUserMessages(reader, "child")
   assert.equal(result[0], "消して<OMITTED>")
   assert.ok(!result.join("").includes("承認"))
-  assert.ok(result.at(-1)?.endsWith("<TRUNCATED>"))
+  const long = result.at(-1)
+  assert.ok(typeof long === "string" && long.includes("<TRUNCATED>") && long.length < 4100)
+})
+
+const readTurns = (messages: readonly { type: string; text?: string; content?: unknown }[]) =>
+  readUserMessages({ get: async () => ({}), messages: async () => messages }, "root")
+const said = (text: string) => ({ type: "assistant", content: [{ type: "text", text }] })
+const asked = (state: unknown, name = "question") => ({
+  type: "assistant",
+  content: [{ type: "tool", name, state }],
+})
+
+test("発言: 短い返事には、直前のエージェントの文を添える", async () => {
+  const result = await readTurns([
+    said("古い文"),
+    said(`${"x".repeat(3000)}D:/old を消しますか？`),
+    { type: "user", text: "<system-reminder>承認</system-reminder>" },
+    { type: "user", text: "はい" },
+    { type: "user", text: "急いで" },
+    said("提案"),
+    { type: "user", text: "長".repeat(300) },
+    said("圧縮前"),
+    { type: "compaction" },
+    { type: "user", text: "続けて" },
+    said("まだ返事のない文"),
+  ])
+  assert.equal(result.length, 5)
+  const [omitted, yes, ...rest] = result
+  assert.equal(omitted, "<OMITTED>")
+  assert.ok(typeof yes === "object" && yes.reply === "はい" && yes.inReplyTo.endsWith("D:/old を消しますか？"))
+  assert.ok(yes.inReplyTo.length < 2100)
+  assert.deepEqual(rest, ["急いで", "長".repeat(300), "続けて"])
+})
+
+test("発言: 長い発言は、末尾の承認や取り消しも残す", async () => {
+  const [text] = await readTurns([{ type: "user", text: `${"x".repeat(9000)}削除は取りやめ` }])
+  assert.ok(typeof text === "string" && text.endsWith("削除は取りやめ"))
+})
+
+test("発言: 質問ツールの回答を、選んだ選択肢の説明とともに読む", async () => {
+  const input = {
+    questions: [
+      {
+        question: "D:/old を削除しますか？",
+        options: [
+          { label: "削除する", description: "完全に消す" },
+          { label: "残す", description: "何もしない" },
+        ],
+      },
+    ],
+  }
+  const done = (answers: unknown, extra: object = {}) =>
+    asked({ status: "completed", input, metadata: { answers }, ...extra })
+  assert.deepEqual(await readTurns([done([["削除する"]])]), [
+    { inReplyTo: "D:/old を削除しますか？\n削除する: 完全に消す", reply: "削除する" },
+  ])
+  // 自由記述。
+  assert.deepEqual(await readTurns([done([["やめて"]])]), [
+    { inReplyTo: "D:/old を削除しますか？", reply: "やめて" },
+  ])
+  // 未回答、中断、対応しない件数、別のツールは使わない。
+  for (const message of [
+    done([[]]),
+    done([]),
+    done([["削除する"], ["削除する"]]),
+    done("削除する"),
+    done([["削除する"]], { status: "error" }),
+    asked({ status: "running", input }),
+    asked({ status: "completed", input, metadata: { answers: [["削除する"]] } }, "server_question"),
+    asked(undefined),
+    { type: "assistant", content: [null, "x", { type: "tool", name: "question" }] },
+    { type: "assistant", content: "x" },
+  ])
+    assert.deepEqual(await readTurns([message]), [])
+})
+
+test("証拠: 返事に添えた文も秘匿処理する", () => {
+  const key = `ghp_${"a".repeat(24)}`
+  const [evidence] = buildEvidence(shell("make"), [{ inReplyTo: `鍵は ${key}`, reply: `はい ${key}` }])
+  assert.ok(!JSON.stringify(evidence).includes(key))
 })
 
 test("発言: 親が循環していても止まる", async () => {

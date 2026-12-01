@@ -69,7 +69,7 @@ for (const item of CASES) {
       decisions,
       text,
       detected,
-      sessions: { get: async () => ({}), messages: async () => [{ type: "user", text: item.user }] },
+      sessions: { get: async () => ({}), messages: async () => item.messages ?? [{ type: "user", text: item.user }] },
     },
     "eval",
     operation,
