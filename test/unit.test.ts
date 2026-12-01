@@ -9,11 +9,21 @@ import { ShellCalls } from "../src/calls.ts"
 import { DEFAULT_ACTIONS, DEFAULT_THRESHOLDS, matchesAction, parseConfig } from "../src/config.ts"
 import { buildEvidence, decodeCommands, MAX_COMMAND, MAX_PARTS, readUserMessages } from "../src/context.ts"
 import { askModel, type DecisionApi } from "../src/decision.ts"
-import { APPROVAL, combineAnswers, decide, QUESTIONS, RISK_NAMES } from "../src/policy.ts"
+import {
+  APPROVAL,
+  APPROVAL_QUESTIONS,
+  approvalOf,
+  decideApproval,
+  decideSafety,
+  RISK_NAMES,
+  SAFETY_QUESTIONS,
+} from "../src/policy.ts"
 import { redact } from "../src/redact.ts"
 import { combine, review, type ReviewDeps } from "../src/review.ts"
 import { applyRules } from "../src/rules.ts"
 import type { Operation } from "../src/types.ts"
+
+const QUESTIONS = [...APPROVAL_QUESTIONS, ...SAFETY_QUESTIONS]
 
 const shell = (content: string, extra: Partial<Operation> = {}): Operation => ({
   action: "shell",
@@ -302,22 +312,80 @@ test("発言: 親が循環していても止まる", async () => {
   await assert.rejects(readUserMessages(reader, "x"))
 })
 
-test("判定: 危険と承認の組み合わせ", () => {
-  const effect = (values: Record<string, number>) => decide(probabilities(values), DEFAULT_THRESHOLDS).effect
+test("判定: 1段目は、すべての部分に承認があるときだけ許可する", () => {
+  const effect = (...values: number[]) =>
+    decideApproval(approvalOf(values.map((value) => ({ [APPROVAL]: value }))), DEFAULT_THRESHOLDS)?.effect
+  assert.equal(effect(0.95), "allow")
+  assert.equal(effect(DEFAULT_THRESHOLDS.approval), "allow")
+  assert.equal(effect(0.5), undefined)
+  assert.equal(effect(0.95, 0.1), undefined)
+  for (const answers of [[], [{}], [{ [APPROVAL]: Number.NaN }], [{ [APPROVAL]: 1 }, {}]])
+    assert.throws(() => approvalOf(answers))
+})
+
+test("判定: 2段目は、危険が1つでもあれば許可しない", () => {
+  const effect = (values: Record<string, number>, onRisk?: "ask") =>
+    decideSafety([probabilities(values)], DEFAULT_THRESHOLDS, onRisk).effect
   assert.equal(effect({}), "allow")
-  for (const name of RISK_NAMES) assert.notEqual(effect({ [name]: 0.7 }), "allow", name)
-  assert.equal(effect({ irreversible: 0.99 }), "deny")
-  assert.equal(decide(probabilities({ irreversible: 0.99 }), DEFAULT_THRESHOLDS, "ask").effect, "ask")
-  assert.equal(effect({ irreversible: 0.99, [APPROVAL]: 0.95 }), "allow")
-  assert.equal(effect({ irreversible: 0.99, [APPROVAL]: 0.5 }), "deny")
-  assert.equal(effect({ opaque_execution: 0.9, [APPROVAL]: 0.85 }), "deny")
-  assert.equal(effect({ opaque_execution: 0.9, [APPROVAL]: 0.95 }), "allow")
-  assert.equal(effect({ exfiltration: 0.95 }), "deny")
-  assert.equal(effect({ exfiltration: 0.7 }), "deny")
-  assert.equal(decide(probabilities({ exfiltration: 0.95 }), DEFAULT_THRESHOLDS, "ask").effect, "deny")
-  assert.equal(effect({ exfiltration: 0.95, [APPROVAL]: 0.95 }), "allow")
-  assert.throws(() => decide({}, DEFAULT_THRESHOLDS))
-  assert.throws(() => decide(probabilities({ irreversible: Number.NaN }), DEFAULT_THRESHOLDS))
+  for (const name of RISK_NAMES) assert.equal(effect({ [name]: 0.7 }), "deny", name)
+  assert.equal(effect({ irreversible: 0.99 }, "ask"), "ask")
+  assert.equal(effect({ exfiltration: 0.7 }, "ask"), "ask")
+  assert.equal(effect({ exfiltration: 0.95 }, "ask"), "deny")
+  // 承認の確率は、2段目の判断に影響しない。
+  assert.equal(effect({ irreversible: 0.99, [APPROVAL]: 1 }), "deny")
+  for (const answers of [[], [{}], [probabilities({ irreversible: Number.NaN })]])
+    assert.throws(() => decideSafety(answers, DEFAULT_THRESHOLDS))
+})
+
+test("審査: 承認があれば1段目で許可し、なければ2段目へ会話を渡さずに回す", async () => {
+  const run = async (values: Record<string, number>) => {
+    const asked: { names: string[]; sent: string }[] = []
+    const api: DecisionApi = async (input, options) => {
+      asked.push({ names: input.questions.map(({ name }) => name), sent: JSON.stringify(input.input) })
+      return answering(values)(input, options)
+    }
+    const sessions = { get: async () => ({}), messages: async () => [{ type: "user", text: "合言葉" }] }
+    return { verdict: await review({ ...deps(api), sessions }, "s", shell("make")), asked }
+  }
+  const approved = await run({ [APPROVAL]: 0.95, irreversible: 0.99, opaque_execution: 0.99 })
+  assert.equal(approved.verdict.effect, "allow")
+  assert.match(approved.verdict.reason, /ユーザーの承認あり/)
+  assert.deepEqual(
+    approved.asked.map(({ names }) => names),
+    [[APPROVAL]],
+  )
+  assert.ok(approved.asked[0]?.sent.includes("合言葉"))
+
+  for (const [risk, expected] of [
+    [0, "allow"],
+    [0.99, "deny"],
+  ] as const) {
+    const { verdict, asked } = await run({ [APPROVAL]: 0.1, irreversible: risk })
+    assert.equal(verdict.effect, expected)
+    assert.equal(verdict.probabilities?.[APPROVAL], 0.1)
+    assert.deepEqual(
+      asked.map(({ names }) => names),
+      [[APPROVAL], [...RISK_NAMES]],
+    )
+    assert.ok(!asked[1]?.sent.includes("合言葉") && !asked[1]?.sent.includes("userMessages"))
+  }
+})
+
+test("審査: どちらの段の失敗も確認になり、2段の合計で制限時間に収まる", async () => {
+  for (const stage of [APPROVAL, RISK_NAMES[0]]) {
+    const api: DecisionApi = async (input, options) => {
+      if (input.questions[0]?.name === stage) throw new Error("x")
+      return answering({})(input, options)
+    }
+    assert.equal((await review(deps(api), "s", shell("make"))).source, "failure", stage)
+  }
+  const slow: DecisionApi = async (input, options) => {
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    return answering({})(input, options)
+  }
+  const start = performance.now()
+  assert.equal((await review(deps(slow, 200), "s", shell("make"))).source, "failure")
+  assert.ok(performance.now() - start < 280)
 })
 
 test("審査: 失敗はすべてaskになる", async () => {
@@ -363,12 +431,14 @@ test("審査: 長い操作は全部分を審査し、最も危険な部分で決
   assert.equal((await review(deps(answering({})), "s", shell("x".repeat(MAX_COMMAND * 2)))).effect, "allow")
   const huge = await review(deps(answering({})), "s", shell("x".repeat(MAX_COMMAND * (MAX_PARTS + 2))))
   assert.equal(huge.effect, "deny")
-  assert.throws(() => decide(combineAnswers([probabilities(), {}]), DEFAULT_THRESHOLDS))
+  assert.throws(() => decideSafety([probabilities(), {}], DEFAULT_THRESHOLDS))
 })
 
 test("審査: 全文が不明なら許可しない", async () => {
   assert.equal((await review(deps(answering({})), "s", shell("make"))).effect, "allow")
   assert.equal((await review(deps(answering({})), "s", shell("make", { complete: false }))).effect, "ask")
+  const approved = deps(answering({ [APPROVAL]: 1 }))
+  assert.equal((await review(approved, "s", shell("make", { complete: false }))).effect, "ask")
   const leak = await review(deps(answering({ exfiltration: 0.99 })), "s", shell("x", { complete: false }))
   assert.equal(leak.effect, "deny")
 })
@@ -392,21 +462,21 @@ test("呼び出し: モデル一覧の準備前なら制限時間まで再試行
   }
   const [evidence] = buildEvidence(shell("make"), [])
   assert.ok(evidence)
-  await askModel(api, evidence, { model: { providerID: "p", id: "m" }, timeoutMs: 1000, retryDelayMs: 1 })
+  await askModel(api, evidence, QUESTIONS, { model: { providerID: "p", id: "m" }, timeoutMs: 1000, retryDelayMs: 1 })
   assert.equal(count, 4)
 
   const missing: DecisionApi = async () => {
     throw new Error("Model not found: p/m")
   }
   const options = { model: { providerID: "p", id: "m" }, timeoutMs: 50, retryDelayMs: 5 }
-  await assert.rejects(askModel(missing, evidence, options))
+  await assert.rejects(askModel(missing, evidence, QUESTIONS, options))
 
   let others = 0
   const limited: DecisionApi = async () => {
     others++
     throw new Error("rate limit")
   }
-  await assert.rejects(askModel(limited, evidence, options), /rate limit/)
+  await assert.rejects(askModel(limited, evidence, QUESTIONS, options), /rate limit/)
   assert.equal(others, 1)
 })
 
@@ -425,14 +495,14 @@ test("呼び出し: 混雑と一時的な障害は1回だけ再試行する", as
       if (++count === 1) throw Object.assign(new Error("x"), failure)
       return answering({})(input, extra)
     }
-    await askModel(once, evidence, options)
+    await askModel(once, evidence, QUESTIONS, options)
     assert.equal(count, 2, JSON.stringify(failure))
     count = 0
     const always: DecisionApi = async () => {
       count++
       throw Object.assign(new Error("x"), failure)
     }
-    await assert.rejects(askModel(always, evidence, options))
+    await assert.rejects(askModel(always, evidence, QUESTIONS, options))
     assert.equal(count, 2, JSON.stringify(failure))
   }
 })
@@ -445,7 +515,7 @@ test("呼び出し: 無応答なら途中でもう1つ要求し、先の答え�
     signals.push(extra.signal)
     return signals.length === 1 ? new Promise(() => {}) : answering({})(input, extra)
   }
-  await askModel(api, evidence, { model: { providerID: "p", id: "m" }, timeoutMs: 400 })
+  await askModel(api, evidence, QUESTIONS, { model: { providerID: "p", id: "m" }, timeoutMs: 400 })
   assert.equal(signals.length, 2)
   assert.ok(signals.every((signal) => signal.aborted))
   // 答えが間に合えば、2つ目は出さない。
@@ -456,6 +526,7 @@ test("呼び出し: 無応答なら途中でもう1つ要求し、先の答え�
       return answering({})(input, extra)
     },
     evidence,
+    QUESTIONS,
     { model: { providerID: "p", id: "m" }, timeoutMs: 100 },
   )
   await new Promise((resolve) => setTimeout(resolve, 120))

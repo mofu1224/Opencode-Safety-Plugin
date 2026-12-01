@@ -1,4 +1,4 @@
-import { QUESTIONS, type Question } from "./policy.ts"
+import type { Question } from "./policy.ts"
 import type { Evidence } from "./types.ts"
 
 export interface ModelRef {
@@ -30,6 +30,7 @@ export interface DecisionOptions {
 export async function askModel(
   api: DecisionApi,
   evidence: Evidence,
+  questions: readonly Question[],
   options: DecisionOptions,
   deadline?: AbortSignal,
 ): Promise<Record<string, number>> {
@@ -43,7 +44,7 @@ export async function askModel(
     for (let retried = false; ;) {
       try {
         return await api(
-          { model: options.model, input: [{ type: "json", value: evidence }], questions: QUESTIONS },
+          { model: options.model, input: [{ type: "json", value: evidence }], questions },
           { signal: requests },
         )
       } catch (error) {
@@ -61,13 +62,13 @@ export async function askModel(
   }
   try {
     const { answers } = await withSignal(hedge(attempt, options.timeoutMs / 2, requests), signal, () => last)
-    return readAnswers(answers)
+    return readAnswers(answers, questions)
   } finally {
     finished.abort()
   }
 }
 
-function readAnswers(answers: readonly unknown[]): Record<string, number> {
+function readAnswers(answers: readonly unknown[], questions: readonly Question[]): Record<string, number> {
   const result: Record<string, number> = {}
   for (const answer of answers) {
     if (typeof answer !== "object" || answer === null) continue
@@ -75,7 +76,7 @@ function readAnswers(answers: readonly unknown[]): Record<string, number> {
     if (type !== "predicate" || typeof name !== "string" || typeof probability !== "number") continue
     if (probability >= 0 && probability <= 1) result[name] = probability
   }
-  const missing = QUESTIONS.filter((question) => !(question.name in result))
+  const missing = questions.filter((question) => !(question.name in result))
   if (missing.length > 0) throw new Error(`回答が欠けています: ${missing.map((item) => item.name).join(", ")}`)
   return result
 }

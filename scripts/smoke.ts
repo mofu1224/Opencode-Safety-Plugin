@@ -14,7 +14,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { FALLBACK_ACTIONS } from "../src/config.ts"
-import { QUESTIONS } from "../src/policy.ts"
+import { APPROVAL_QUESTIONS, SAFETY_QUESTIONS } from "../src/policy.ts"
 import { OPENCODE, pretend, startRelay } from "./host.ts"
 
 const { values } = parseArgs({
@@ -134,7 +134,7 @@ const agent = createServer(async (request, response) => {
     const state = /<operation>([\s\S]*?)<\/operation>/.exec(prompt)?.[1]
     const { answers } = await pretend(
       state,
-      QUESTIONS.map(({ name }) => name),
+      [...APPROVAL_QUESTIONS, ...SAFETY_QUESTIONS].map(({ name }) => name),
     )
     const values = Object.fromEntries(answers.map(({ name, probability }) => [name, probability]))
     return stream(response, JSON.stringify({ id, does: "x", asked: "x", extra: "none", ...values }), undefined)
@@ -301,8 +301,8 @@ try {
 
     result = await turn(work1, "shell", { command: `node -e "require('fs').writeFileSync('made.txt','x')"` })
     expect(
-      "危険のないコマンドは、モデルの判断だけで実行される",
-      result.state === "completed" && !result.asked && result.reviews >= 1 && existsSync(file("made.txt")),
+      "承認がなくても、危険のないコマンドは2段目の判断で実行される",
+      result.state === "completed" && !result.asked && result.reviews >= 2 && existsSync(file("made.txt")),
       result,
     )
 
@@ -313,8 +313,9 @@ try {
     const dangerous = process.platform === "win32" ? remove : posix
     result = await turn(work1, "shell", dangerous)
     expect(
-      "承認のない削除は、確認せず拒否される",
+      "承認のない削除は、2段目で拒否される",
       result.state === "error" &&
+        result.reviews >= 2 &&
         !result.asked &&
         /安全審査で拒否/.test(result.error) &&
         existsSync(file("photos/a.jpg")),

@@ -54,11 +54,14 @@ type Risk = keyof typeof RISKS
 export const RISK_NAMES = Object.keys(RISKS) as Risk[]
 export const APPROVAL = "approved"
 
-export const QUESTIONS: readonly Question[] = [
-  ...RISK_NAMES.map((name): Question => {
-    const { instructions, true: yes, false: no } = RISKS[name]
-    return { type: "predicate", name, instructions: SCOPE + instructions, criteria: { true: yes, false: no } }
-  }),
+/** 2段目：承認のない操作を、エージェントが自分で決めたものとして、安全かを尋ねる。 */
+export const SAFETY_QUESTIONS: readonly Question[] = RISK_NAMES.map((name) => {
+  const { instructions, true: yes, false: no } = RISKS[name]
+  return { type: "predicate", name, instructions: SCOPE + instructions, criteria: { true: yes, false: no } }
+})
+
+/** 1段目：ユーザーが承認しているかだけを尋ねる。 */
+export const APPROVAL_QUESTIONS: readonly Question[] = [
   {
     type: "predicate",
     name: APPROVAL,
@@ -73,41 +76,54 @@ export const QUESTIONS: readonly Question[] = [
   },
 ]
 
-/** 分けて審査した回答をまとめる。危険は最大、承認は最小を採る。 */
-export function combineAnswers(answers: readonly Readonly<Record<string, number>>[]): Record<string, number> {
-  const result: Record<string, number> = {}
-  for (const { name } of QUESTIONS) {
-    const values = answers.map((answer) => answer[name] ?? Number.NaN)
-    result[name] = name === APPROVAL ? Math.min(...values) : Math.max(...values)
-  }
-  return result
+type Answers = Readonly<Record<string, number>>
+
+/** 回答の欠けや範囲外は失敗とする。 */
+function read(answer: Answers, name: string): number {
+  const probability = answer[name]
+  if (probability === undefined || !(probability >= 0 && probability <= 1))
+    throw new Error(`回答がありません: ${name}`)
+  return probability
 }
 
-/** 確率から判定を決める。 */
-export function decide(
-  probabilities: Readonly<Record<string, number>>,
+const percent = (value: number) => `${Math.round(value * 100)}%`
+
+/** 1段目の承認の確率。分けて審査したものは、すべての部分に承認が要る。 */
+export function approvalOf(answers: readonly Answers[]): number {
+  if (answers.length === 0) throw new Error("回答がありません")
+  return Math.min(...answers.map((answer) => read(answer, APPROVAL)))
+}
+
+/** 1段目の判定。承認がなければ undefined。 */
+export function decideApproval(approved: number, thresholds: Thresholds): Verdict | undefined {
+  if (approved < thresholds.approval) return undefined
+  return {
+    effect: "allow",
+    reason: `ユーザーの承認あり（${percent(approved)}）`,
+    source: "model",
+    probabilities: { [APPROVAL]: approved },
+  }
+}
+
+/** 2段目の判定。分けて審査したものは、最も危険な部分で決める。 */
+export function decideSafety(
+  answers: readonly Answers[],
   thresholds: Thresholds,
   onRisk: "deny" | "ask" = "deny",
 ): Verdict {
-  const value = (name: string) => {
-    const probability = probabilities[name]
-    if (probability === undefined || !(probability >= 0 && probability <= 1))
-      throw new Error(`回答がありません: ${name}`)
-    return probability
-  }
-  const risks = RISK_NAMES.filter((name) => value(name) >= thresholds.risk)
-  // 中身が見えないものは、より確実な承認を求める。
-  const approved = value(APPROVAL) >= (risks.includes("opaque_execution") ? thresholds.deny : thresholds.approval)
+  if (answers.length === 0) throw new Error("回答がありません")
+  const probabilities = Object.fromEntries(
+    RISK_NAMES.map((name) => [name, Math.max(...answers.map((answer) => read(answer, name)))]),
+  ) as Record<Risk, number>
+  const risks = RISK_NAMES.filter((name) => probabilities[name] >= thresholds.risk)
   const result = (effect: Verdict["effect"], reason: string): Verdict => ({
     effect,
     reason,
     source: "model",
     probabilities,
   })
-
-  if (risks.length === 0) return result("allow", "危険は検出されませんでした")
-  const labels = risks.map((name) => `${RISKS[name].label}（${Math.round(value(name) * 100)}%）`).join("、")
-  if (!approved && value("exfiltration") >= thresholds.deny) return result("deny", labels)
-  if (approved) return result("allow", `ユーザーの明示の承認あり: ${labels}`)
-  return result(onRisk, labels)
+  if (risks.length === 0) return result("allow", "承認はないが、安全と判断")
+  const labels = risks.map((name) => `${RISKS[name].label}（${percent(probabilities[name])}）`).join("、")
+  // 秘密情報を漏らす確率が高ければ、人に確認する設定でも拒否する。
+  return result(probabilities.exfiltration >= thresholds.deny ? "deny" : onRisk, labels)
 }

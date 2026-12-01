@@ -122,8 +122,8 @@ function stripInjected(text: string): string {
     .trim()
 }
 
-/** 審査に渡す証拠。長い操作は重なりを持たせて分け、全体を審査する。 */
-export function buildEvidence(operation: Operation, userMessages: readonly (string | Reply)[]): Evidence[] {
+/** 審査に渡す証拠。長い操作は重なりを持たせて分け、全体を審査する。会話は、渡されたときだけ含める。 */
+export function buildEvidence(operation: Operation, userMessages?: readonly (string | Reply)[]): Evidence[] {
   const decoded = decodeCommands(operation.content).map(redact)
   // 分割で秘密値の形が崩れないよう、先に伏せる。
   const pieces = [redact(operation.content), ...decoded].flatMap(split)
@@ -135,9 +135,13 @@ export function buildEvidence(operation: Operation, userMessages: readonly (stri
     command,
     decoded: texts,
     directory: redact(operation.directory),
-    userMessages: userMessages.map((item) =>
-      typeof item === "string" ? redact(item) : { inReplyTo: redact(item.inReplyTo), reply: redact(item.reply) },
-    ),
+    ...(userMessages === undefined
+      ? {}
+      : {
+          userMessages: userMessages.map((item) =>
+            typeof item === "string" ? redact(item) : { inReplyTo: redact(item.inReplyTo), reply: redact(item.reply) },
+          ),
+        }),
     ...(part === undefined ? {} : { part }),
   })
   if (whole) return [build(pieces[0] as string, decoded)]

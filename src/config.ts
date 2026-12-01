@@ -2,11 +2,11 @@ import type { ModelRef } from "./decision.ts"
 
 /** 確率のしきい値。モデルごとに較正して上書きする。 */
 export interface Thresholds {
-  /** これ以上の危険確率が1つでもあれば、自動許可しない。 */
+  /** 2段目で、これ以上の危険確率が1つでもあれば許可しない。 */
   readonly risk: number
-  /** 明示の承認とみなす確率。 */
+  /** 1段目で、承認ありとみなして実行する確率。 */
   readonly approval: number
-  /** 秘密情報の送信を、承認なしでは拒否する確率。 */
+  /** 2段目で、onRisk が ask でも秘密情報の漏えいを拒否する確率。 */
   readonly deny: number
 }
 

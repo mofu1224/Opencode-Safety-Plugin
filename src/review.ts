@@ -1,9 +1,17 @@
 import { DEFAULT_TIMEOUT_MS, type Config, type Method } from "./config.ts"
 import { buildEvidence, MAX_COMMAND, MAX_PARTS, readUserMessages, type SessionReader } from "./context.ts"
 import { askModel, isUnsupported, withSignal, type DecisionApi } from "./decision.ts"
-import { combineAnswers, decide } from "./policy.ts"
+import {
+  APPROVAL,
+  APPROVAL_QUESTIONS,
+  approvalOf,
+  decideApproval,
+  decideSafety,
+  SAFETY_QUESTIONS,
+  type Question,
+} from "./policy.ts"
 import { applyRules } from "./rules.ts"
-import type { Effect, Operation, Verdict } from "./types.ts"
+import type { Effect, Evidence, Operation, Verdict } from "./types.ts"
 
 export interface ReviewDeps {
   readonly config: Config
@@ -36,20 +44,41 @@ export function describe(error: unknown): string {
   return typeof message === "string" && message !== "" ? message.slice(0, 200) : "不明なエラー"
 }
 
-/** 会話の取得も含めて、全体を制限時間に収める。長すぎる操作は undefined を返す。 */
-async function askAll(deps: ReviewDeps, method: Method, sessionID: string, operation: Operation) {
+/**
+ * 2段で審査する。1段目で承認があれば許可し、なければ2段目で、操作だけを見て安全かを判断する。
+ * 会話の取得も含めて、全体を制限時間に収める。
+ */
+async function judgeStages(
+  deps: ReviewDeps,
+  method: Method,
+  sessionID: string,
+  operation: Operation,
+): Promise<Verdict> {
+  const { model, thresholds, onRisk } = deps.config
   const timeoutMs = deps.config.timeoutMs ?? DEFAULT_TIMEOUT_MS[method]
+  const end = performance.now() + timeoutMs
   const deadline = AbortSignal.timeout(timeoutMs)
+  const api = method === "text" ? deps.text : deps.decisions
+  const ask = (evidence: readonly Evidence[], questions: readonly Question[]) => {
+    // 残り時間の半分で応答がなければ、もう1つ要求を出す。
+    const options = { model, timeoutMs: Math.max(1, Math.round(end - performance.now())) }
+    return Promise.all(evidence.map((item) => askModel(api, item, questions, options, deadline)))
+  }
+
+  // 会話を見せると、依頼への共感や発言の中の指示で安全性の判断が揺れるため、2段目には渡さない。
+  const alone = buildEvidence(operation)
+  if (alone.length > MAX_PARTS) return tooLong
   const messages = await withSignal(
     readUserMessages(deps.sessions, sessionID),
     deadline,
     () => new Error("会話を取得できません"),
   )
-  const evidence = buildEvidence(operation, messages)
-  if (evidence.length > MAX_PARTS) return undefined
-  const api = method === "text" ? deps.text : deps.decisions
-  const options = { model: deps.config.model, timeoutMs }
-  return Promise.all(evidence.map((item) => askModel(api, item, options, deadline)))
+  const approval = approvalOf(await ask(buildEvidence(operation, messages), APPROVAL_QUESTIONS))
+  const approved = decideApproval(approval, thresholds)
+  if (approved) return approved
+  const verdict = decideSafety(await ask(alone, SAFETY_QUESTIONS), thresholds, onRisk)
+  // 承認が足りなかった理由を、監査記録から追えるようにする。
+  return { ...verdict, probabilities: { [APPROVAL]: approval, ...verdict.probabilities } }
 }
 
 /** 1つの操作を審査する。失敗は必ず ask になり、例外は投げない。 */
@@ -66,16 +95,14 @@ export async function review(
     if (fixed) return fixed
     onReview?.()
     const { method } = deps.config
-    const judge = (by: Method) => askAll(deps, by, sessionID, operation)
+    const judge = (by: Method) => judgeStages(deps, by, sessionID, operation)
     const started = method === "auto" ? (deps.detected.method ?? "decision") : method
-    const answers = await judge(started).catch((error: unknown) => {
+    const verdict = await judge(started).catch((error: unknown) => {
       // 意思決定モデルでなければ、会話モデルとして尋ねる。
       if (method !== "auto" || started === "text" || !isUnsupported(error)) throw error
       deps.detected.method = "text"
       return judge("text")
     })
-    if (!answers) return tooLong
-    const verdict = decide(combineAnswers(answers), deps.config.thresholds, deps.config.onRisk)
     if (!operation.complete && verdict.effect === "allow") return failure("コマンド全文を確認できません")
     return verdict
   } catch (error) {

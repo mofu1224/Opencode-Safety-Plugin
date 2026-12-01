@@ -1,10 +1,12 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { parseConfig, type Config } from "../src/config.ts"
-import { QUESTIONS } from "../src/policy.ts"
+import { APPROVAL_QUESTIONS, SAFETY_QUESTIONS } from "../src/policy.ts"
 import { review, type ReviewDeps } from "../src/review.ts"
 import { buildPrompt, textDecisions, type TextApi } from "../src/text.ts"
 import type { Operation } from "../src/types.ts"
+
+const QUESTIONS = [...APPROVAL_QUESTIONS, ...SAFETY_QUESTIONS]
 
 const operation = (content: string): Operation => ({
   action: "shell",
@@ -133,7 +135,7 @@ test("会話モデル: 読み取れない回答は、1回だけ尋ね直す", as
     "s",
     operation("make"),
   )
-  assert.deepEqual([verdict.effect, count], ["allow", 2])
+  assert.deepEqual([verdict.effect, count], ["allow", 3])
 })
 
 test("会話モデル: 操作の中から区切りを閉じられず、番号は毎回変わる", () => {

@@ -4,7 +4,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, test } from "node:test"
 import plugin from "../src/index.ts"
-import { QUESTIONS } from "../src/policy.ts"
+import { APPROVAL_QUESTIONS, SAFETY_QUESTIONS } from "../src/policy.ts"
+
+const QUESTIONS = [...APPROVAL_QUESTIONS, ...SAFETY_QUESTIONS]
 
 type Hook = (event: any) => Promise<void> | void
 
@@ -126,7 +128,7 @@ test("強制: 読み取りと通常の編集はモデルを呼ばない", async 
   assert.equal((await loaded.evaluate("src/a.ts", "allow", "edit")).effect, "allow")
   assert.equal(loaded.calls(), 0)
   assert.equal((await loaded.evaluate(".git/config", "allow", "edit")).effect, "deny")
-  assert.equal(loaded.calls(), 1)
+  assert.equal(loaded.calls(), 2)
 })
 
 test("障害: 審査できなければ確認になる", async () => {
