@@ -4,6 +4,7 @@ import { Audit, auditPath } from "./audit.ts"
 import { ShellCalls } from "./calls.ts"
 import { DEFAULT_ACTIONS, matchesAction, parseConfig } from "./config.ts"
 import type { DecisionApi } from "./decision.ts"
+import { APPROVAL, percent } from "./policy.ts"
 import { redact } from "./redact.ts"
 import { combine, describe, failure, review, type ReviewDeps } from "./review.ts"
 import { isProtectedPath } from "./safe/sensitive.ts"
@@ -103,12 +104,21 @@ const plugin: Plugin.Plugin = {
           command: channel ? oneLine(redact(operation.content.slice(0, DISPLAY_SOURCE))) : "",
           mode: config.mode,
         }
-        const verdict = await review(deps, event.sessionID, operation, () =>
-          notify({ ...base, state: "reviewing", reason: "", source: "", elapsedMs: 0 }),
+        const verdict = await review(deps, event.sessionID, operation, (stage) =>
+          notify({
+            ...base,
+            state: "reviewing",
+            reason: stage === "approval" ? "承認を確認中" : "安全性を審査中",
+            source: "",
+            elapsedMs: 0,
+          }),
         )
         const elapsedMs = Math.round(performance.now() - start)
         const state = config.mode === "observe" ? verdict.effect : combine(original, verdict, config.resolveAsk)
-        notify({ ...base, state, reason: oneLine(verdict.reason), source: verdict.source, elapsedMs })
+        // 許可されなかったときは、承認がどれだけ足りなかったかも見せる。
+        const approval = verdict.effect === "allow" ? undefined : verdict.probabilities?.[APPROVAL]
+        const reason = verdict.reason + (approval === undefined ? "" : `・承認${percent(approval)}`)
+        notify({ ...base, state, reason: oneLine(reason), source: verdict.source, elapsedMs })
         if (audit)
           track(
             Promise.resolve().then(() =>

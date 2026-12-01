@@ -164,9 +164,18 @@ test("通知: 審査の開始と結果を知らせ、秘密値は伏せる", asy
   await loaded.evaluate("git push --force --token abcdefgh12345")
   await loaded.evaluate("git status")
   const seen = loaded.statuses.map(({ state, source }) => `${state}/${source}`)
-  assert.deepEqual(seen, ["reviewing/", "deny/model", "allow/rule"])
-  assert.equal(loaded.statuses[0].id, loaded.statuses[1].id)
-  assert.match(loaded.statuses[1].reason, /元に戻せない変更/)
+  assert.deepEqual(seen, ["reviewing/", "reviewing/", "deny/model", "allow/rule"])
+  assert.equal(new Set(loaded.statuses.slice(0, 3).map(({ id }) => id)).size, 1)
+  assert.deepEqual(
+    loaded.statuses.slice(0, 3).map(({ reason }) => reason),
+    ["承認を確認中", "安全性を審査中", "元に戻せない変更（90%）・承認0%"],
+  )
+  const approved = await load({ model, audit: false }, { probabilities: { approved: 0.98, irreversible: 0.9 } })
+  await approved.evaluate("git push --force")
+  assert.deepEqual(
+    approved.statuses.map(({ state, reason }) => `${state} ${reason}`),
+    ["reviewing 承認を確認中", "allow 承認あり（98%）"],
+  )
   assert.ok(!JSON.stringify(loaded.statuses).includes("abcdefgh12345"))
 })
 

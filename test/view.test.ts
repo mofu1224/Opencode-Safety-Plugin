@@ -19,17 +19,21 @@ const status = (value: Partial<Status>): Status => ({
 test("表示: 何もなければ出さない", () => assert.equal(render(EMPTY, 0), undefined))
 
 test("表示: 審査中から結果へ切り替わる", () => {
-  const reviewing = update(EMPTY, status({}), 1000)
+  const reviewing = update(EMPTY, status({ reason: "承認を確認中" }), 1000)
   assert.deepEqual(render(reviewing, 1400), {
     tone: "info",
-    label: "◌ 審査中 0.4秒",
+    label: "◌ 承認を確認中 0.4秒",
     command: "make",
     summary: "許可0 拒否0 確認0",
   })
-  const done = update(reviewing, status({ state: "allow", source: "model", elapsedMs: 512 }), 1500)
+  const second = update(reviewing, status({ reason: "安全性を審査中" }), 1500)
+  assert.equal(render(second, 1900)?.label, "◌ 安全性を審査中 0.9秒")
+  assert.equal(second.active.length, 1)
+  const result = { state: "allow", source: "model", elapsedMs: 512, reason: "承認あり（98%）" } as const
+  const done = update(second, status(result), 1500)
   assert.deepEqual(render(done, 9000), {
     tone: "success",
-    label: "✓ 許可 審査 512ms",
+    label: "✓ 許可 承認あり（98%） 512ms",
     command: "make",
     summary: "許可1 拒否0 確認0",
   })
@@ -51,8 +55,10 @@ test("表示: 登録済み・拒否・要確認・観察・MCP", () => {
 })
 
 test("表示: 並行する審査を数え、終わったものだけ外す", () => {
-  let board = update(update(EMPTY, status({ id: "a", command: "a" }), 0), status({ id: "b", command: "b" }), 100)
-  assert.match(render(board, 200)?.label ?? "", /審査中（ほか1件）/)
+  const reason = "承認を確認中"
+  let board = update(EMPTY, status({ id: "a", command: "a", reason }), 0)
+  board = update(board, status({ id: "b", command: "b", reason }), 100)
+  assert.match(render(board, 200)?.label ?? "", /承認を確認中（ほか1件）/)
   board = update(board, status({ id: "b", command: "b", state: "deny", reason: "x" }), 300)
   assert.equal(render(board, 300)?.command, "a")
   board = update(board, status({ id: "a", command: "a", state: "allow", source: "model" }), 400)

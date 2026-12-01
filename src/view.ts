@@ -20,7 +20,11 @@ export const EMPTY: Board = { active: [], last: undefined, counts: { allow: 0, a
 /** 1つの知らせを反映する。 */
 export function update(board: Board, status: Status, now: number): Board {
   const active = board.active.filter((item) => item.id !== status.id && now - item.since < STALE_MS)
-  if (status.state === "reviewing") return { ...board, active: [...active, { ...status, since: now }] }
+  if (status.state === "reviewing") {
+    // 次の段へ進んでも、経過時間は最初から数える。
+    const since = board.active.find((item) => item.id === status.id)?.since ?? now
+    return { ...board, active: [...active, { ...status, since }] }
+  }
   return { active, last: status, counts: { ...board.counts, [status.state]: board.counts[status.state] + 1 } }
 }
 
@@ -49,7 +53,7 @@ function result(status: Status): { tone: Tone; label: string } {
     default:
       return {
         tone: "success",
-        label: `✓ 許可${observed} ${status.source === "rule" ? "登録済み" : `審査 ${time(status.elapsedMs)}`}`,
+        label: `✓ 許可${observed} ${status.source === "rule" ? "登録済み" : `${status.reason} ${time(status.elapsedMs)}`}`,
       }
   }
 }
@@ -62,7 +66,7 @@ export function render(board: Board, now: number): View | undefined {
   const current = active.at(-1)
   if (current) {
     const others = active.length > 1 ? `（ほか${active.length - 1}件）` : ""
-    return { tone: "info", label: `◌ 審査中${others} ${seconds(now - current.since)}`, command: name(current), summary }
+    return { tone: "info", label: `◌ ${current.reason}${others} ${seconds(now - current.since)}`, command: name(current), summary }
   }
   return board.last && { ...result(board.last), command: name(board.last), summary }
 }

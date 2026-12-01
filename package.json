@@ -1,6 +1,6 @@
 {
   "name": "opencode-safety-plugin",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "description": "OpenCodeのコマンド実行を、任意のモデルで審査するプラグイン",
   "license": "MIT",

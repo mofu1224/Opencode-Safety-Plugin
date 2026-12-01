@@ -9,6 +9,7 @@ export interface Status {
   readonly command: string
   readonly state: "reviewing" | Effect
   readonly mode: "enforce" | "observe"
+  /** 審査中は今の段、終わったら判定の理由。 */
   readonly reason: string
   readonly source: "" | "rule" | "model" | "failure"
   readonly elapsedMs: number

@@ -349,7 +349,7 @@ test("審査: 承認があれば1段目で許可し、なければ2段目へ会�
   }
   const approved = await run({ [APPROVAL]: 0.95, irreversible: 0.99, opaque_execution: 0.99 })
   assert.equal(approved.verdict.effect, "allow")
-  assert.match(approved.verdict.reason, /ユーザーの承認あり/)
+  assert.match(approved.verdict.reason, /承認あり（95%）/)
   assert.deepEqual(
     approved.asked.map(({ names }) => names),
     [[APPROVAL]],

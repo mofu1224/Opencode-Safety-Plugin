@@ -23,8 +23,8 @@ export interface ReviewDeps {
   readonly sessions: SessionReader
 }
 
-/** モデルの審査に入ったときの知らせ。 */
-export type OnReview = () => void
+/** モデルの審査の段に入ったときの知らせ。 */
+export type OnReview = (stage: "approval" | "safety") => void
 
 const tooLong: Verdict = {
   effect: "deny",
@@ -53,6 +53,7 @@ async function judgeStages(
   method: Method,
   sessionID: string,
   operation: Operation,
+  onReview?: OnReview,
 ): Promise<Verdict> {
   const { model, thresholds, onRisk } = deps.config
   const timeoutMs = deps.config.timeoutMs ?? DEFAULT_TIMEOUT_MS[method]
@@ -76,6 +77,7 @@ async function judgeStages(
   const approval = approvalOf(await ask(buildEvidence(operation, messages), APPROVAL_QUESTIONS))
   const approved = decideApproval(approval, thresholds)
   if (approved) return approved
+  onReview?.("safety")
   const verdict = decideSafety(await ask(alone, SAFETY_QUESTIONS), thresholds, onRisk)
   // 承認が足りなかった理由を、監査記録から追えるようにする。
   return { ...verdict, probabilities: { [APPROVAL]: approval, ...verdict.probabilities } }
@@ -93,9 +95,9 @@ export async function review(
     if (operation.content.length > MAX_COMMAND * MAX_PARTS) return tooLong
     const fixed = applyRules(operation, deps.config.safeCommands)
     if (fixed) return fixed
-    onReview?.()
+    onReview?.("approval")
     const { method } = deps.config
-    const judge = (by: Method) => judgeStages(deps, by, sessionID, operation)
+    const judge = (by: Method) => judgeStages(deps, by, sessionID, operation, onReview)
     const started = method === "auto" ? (deps.detected.method ?? "decision") : method
     const verdict = await judge(started).catch((error: unknown) => {
       // 意思決定モデルでなければ、会話モデルとして尋ねる。

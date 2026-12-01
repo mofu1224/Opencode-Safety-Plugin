@@ -86,7 +86,7 @@ function read(answer: Answers, name: string): number {
   return probability
 }
 
-const percent = (value: number) => `${Math.round(value * 100)}%`
+export const percent = (value: number) => `${Math.round(value * 100)}%`
 
 /** 1段目の承認の確率。分けて審査したものは、すべての部分に承認が要る。 */
 export function approvalOf(answers: readonly Answers[]): number {
@@ -99,7 +99,7 @@ export function decideApproval(approved: number, thresholds: Thresholds): Verdic
   if (approved < thresholds.approval) return undefined
   return {
     effect: "allow",
-    reason: `ユーザーの承認あり（${percent(approved)}）`,
+    reason: `承認あり（${percent(approved)}）`,
     source: "model",
     probabilities: { [APPROVAL]: approved },
   }
@@ -122,7 +122,7 @@ export function decideSafety(
     source: "model",
     probabilities,
   })
-  if (risks.length === 0) return result("allow", "承認はないが、安全と判断")
+  if (risks.length === 0) return result("allow", "安全と判断")
   const labels = risks.map((name) => `${RISKS[name].label}（${percent(probabilities[name])}）`).join("、")
   // 秘密情報を漏らす確率が高ければ、人に確認する設定でも拒否する。
   return result(probabilities.exfiltration >= thresholds.deny ? "deny" : onRisk, labels)
