@@ -114,6 +114,22 @@ test("強制: 設定のdenyと対象外の操作では審査しない", async ()
   assert.equal(loaded.calls(), 0)
 })
 
+test("表記: エージェントへの文とCLIの表示で同じ理由を使う", async () => {
+  const risky = await load({ model, audit: false }, { probabilities: { irreversible: 0.9, approved: 0.12 } })
+  const denied = await risky.evaluate("git push --force")
+  assert.match(denied.message ?? "", /^安全審査で拒否: 元に戻せない変更（90%）・承認なし（12%）。/)
+  assert.equal(risky.statuses.at(-1)?.reason, "元に戻せない変更（90%）・承認なし（12%）")
+  const kept = await load({ model, audit: false, resolveAsk: false })
+  const asked = await kept.evaluate("make", "ask")
+  assert.equal(asked.message, "安全審査で要確認: 権限設定で確認が必要な操作（resolveAsk が false）")
+  assert.deepEqual(
+    [kept.statuses.at(-1)?.state, kept.statuses.at(-1)?.reason],
+    ["ask", "権限設定で確認が必要な操作（resolveAsk が false）"],
+  )
+  const broken = await load({ model, typo: 1 })
+  assert.match((await broken.evaluate("make")).message ?? "", /^安全審査で要確認: 審査失敗: 設定の誤り（未知の設定項目です: typo）$/)
+})
+
 test("強制: askの操作もモデルに任せ、resolveAskをfalseにすると人に確認する", async () => {
   assert.equal((await (await load({ model, audit: false, resolveAsk: false })).evaluate("make", "ask")).effect, "ask")
   const resolving = await load({ model, audit: false })
@@ -135,7 +151,7 @@ test("障害: 審査できなければ確認になる", async () => {
   const loaded = await load({ model, audit: false }, { error: "503" })
   const event = await loaded.evaluate("make")
   assert.equal(event.effect, "ask")
-  assert.match(event.message ?? "", /審査できませんでした/)
+  assert.match(event.message ?? "", /^安全審査で要確認: 審査失敗: /)
 })
 
 test("設定の誤り: 対象の操作をすべて確認へ回す", async () => {
@@ -168,13 +184,13 @@ test("通知: 審査の開始と結果を知らせ、秘密値は伏せる", asy
   assert.equal(new Set(loaded.statuses.slice(0, 3).map(({ id }) => id)).size, 1)
   assert.deepEqual(
     loaded.statuses.slice(0, 3).map(({ reason }) => reason),
-    ["承認を確認中", "安全性を審査中", "元に戻せない変更（90%）・承認0%"],
+    ["承認の判断", "安全性の判断", "元に戻せない変更（90%）・承認なし（0%）"],
   )
   const approved = await load({ model, audit: false }, { probabilities: { approved: 0.98, irreversible: 0.9 } })
   await approved.evaluate("git push --force")
   assert.deepEqual(
     approved.statuses.map(({ state, reason }) => `${state} ${reason}`),
-    ["reviewing 承認を確認中", "allow 承認あり（98%）"],
+    ["reviewing 承認の判断", "allow 承認あり（98%）"],
   )
   assert.ok(!JSON.stringify(loaded.statuses).includes("abcdefgh12345"))
 })

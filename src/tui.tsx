@@ -2,8 +2,8 @@
 import type { Plugin } from "@opencode/plugin/tui"
 import type { BoxRenderable } from "@opentui/core"
 import { createSignal, onCleanup, onMount, Show } from "solid-js"
-import { STATUS_RPC, type Status } from "./status.ts"
-import { EMPTY, fit, GRAY_STRENGTH, render, tint, update, type Board, type Tone, type View } from "./view.ts"
+import { isStatus, STATUS_RPC } from "./status.ts"
+import { EMPTY, fit, GRAY_STRENGTH, record, render, tint, type Board, type Tone, type View } from "./view.ts"
 
 const TICK_MS = 100
 
@@ -20,12 +20,18 @@ const plugin: Plugin.Definition = {
       }
     }
 
-    const stop = context.client.rpc(STATUS_RPC).events.on("changed", (event) => {
-      const status = event.data as unknown as Status
-      // サブエージェントの審査も、元の会話に出す。
-      const root = rootOf(status.sessionID)
-      setBoards((all) => ({ ...all, [root]: update(all[root] ?? EMPTY, status, Date.now()) }))
-    })
+    // 通知を受けられない版でも、CLIは止めない（表示が出ないだけ）。
+    let stop: (() => void) | undefined
+    try {
+      stop = context.client.rpc(STATUS_RPC).events.on("changed", (event) => {
+        const status: unknown = event.data
+        if (!isStatus(status)) return
+        // サブエージェントの審査も、元の会話に出す。
+        setBoards((all) => record(all, rootOf(status.sessionID), status, Date.now()))
+      })
+    } catch (error) {
+      console.error(`[opencode-safety-plugin] 審査の表示を使えません: ${String(error)}`)
+    }
 
     // 表示の失敗でCLIを止めない。色を読めないテーマや版では、色を付けずに出す。
     const safely = <T,>(read: () => T): T | undefined => {
@@ -132,28 +138,37 @@ const plugin: Plugin.Definition = {
       )
     }
 
-    const remove = context.ui.slot({
-      before: "prompt.footer",
-      render: (input) => {
-        const [now, setNow] = createSignal(Date.now())
-        const board = () => (input.sessionID ? (boards()[rootOf(input.sessionID)] ?? EMPTY) : EMPTY)
-        onMount(() => {
-          const timer = setInterval(() => {
-            if (board().active.length > 0) setNow(Date.now())
-          }, TICK_MS)
-          onCleanup(() => clearInterval(timer))
-        })
-        const view = () => {
-          const current = board()
-          return render(current, Math.max(now(), current.active.at(-1)?.since ?? 0))
-        }
-        return <Show when={view()}>{(item) => <Line view={item()} />}</Show>
-      },
-    })
+    let remove: (() => void) | undefined
+    try {
+      remove = context.ui.slot({
+        before: "prompt.footer",
+        render: (input) => {
+          const [now, setNow] = createSignal(Date.now())
+          const board = () => (input.sessionID ? (boards()[rootOf(input.sessionID)] ?? EMPTY) : EMPTY)
+          onMount(() => {
+            const timer = setInterval(() => {
+              if (board().active.length > 0) setNow(Date.now())
+            }, TICK_MS)
+            onCleanup(() => clearInterval(timer))
+          })
+          const view = () => {
+            const current = board()
+            return render(current, Math.max(now(), current.active.at(-1)?.since ?? 0))
+          }
+          return <Show when={view()}>{(item) => <Line view={item()} />}</Show>
+        },
+      })
+    } catch (error) {
+      console.error(`[opencode-safety-plugin] 審査の表示を使えません: ${String(error)}`)
+    }
 
     return () => {
-      stop()
-      remove()
+      for (const dispose of [stop, remove])
+        try {
+          dispose?.()
+        } catch {
+          // 終了時の後片付けだけの失敗。
+        }
     }
   },
 }

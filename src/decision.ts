@@ -86,16 +86,19 @@ function hedge<T>(attempt: () => Promise<T>, afterMs: number, signal: AbortSigna
   const first = attempt()
   const second = new Promise<T>((resolve, reject) => {
     const settled = new AbortController()
+    let started = false
     void first.then(
       () => settled.abort(),
       (error: unknown) => {
-        // 待つ前に失敗が確定したら、2つ目は出さない。
+        // 待つ前に失敗が確定したら、2つ目は出さない。出した後なら、2つ目の答えを待つ。
         settled.abort()
-        reject(error)
+        if (!started) reject(error)
       },
     )
     void delay(afterMs, AbortSignal.any([signal, settled.signal])).then(() => {
-      if (!signal.aborted && !settled.signal.aborted) attempt().then(resolve, reject)
+      if (signal.aborted || settled.signal.aborted) return
+      started = true
+      attempt().then(resolve, reject)
     })
   })
   return Promise.any([first, second]).catch((error: unknown) => {

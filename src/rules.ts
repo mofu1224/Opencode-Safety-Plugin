@@ -23,7 +23,7 @@ const FORBIDDEN: readonly { readonly pattern: RegExp; readonly reason: string }[
 
 /** モデルを通さずに決められる操作だけ、判定を返す。 */
 export function applyRules(operation: Operation, safeCommands: readonly string[] = []): Verdict | undefined {
-  const allow: Verdict = { effect: "allow", reason: "固定規則: 登録済みの安全な操作", source: "rule" }
+  const allow: Verdict = { effect: "allow", reason: "固定規則: 登録済みの操作", source: "rule" }
   if (operation.action !== "shell")
     return operation.complete && isSafeMcp(operation.action, operation.content, safeCommands) ? allow : undefined
 

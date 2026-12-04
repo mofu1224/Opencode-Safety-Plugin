@@ -43,6 +43,24 @@ export const STATUS_RPC = {
   },
 } as const
 
+const STATES: readonly unknown[] = STATUS_RPC.events.changed.schema.properties.state.enum
+const MODES: readonly unknown[] = STATUS_RPC.events.changed.schema.properties.mode.enum
+const SOURCES: readonly unknown[] = STATUS_RPC.events.changed.schema.properties.source.enum
+
+/** 版の違うサーバーからの知らせなど、形の合わないものを表示に入れない。 */
+export function isStatus(value: unknown): value is Status {
+  if (typeof value !== "object" || value === null) return false
+  const item = value as Record<string, unknown>
+  return (
+    ["id", "sessionID", "action", "command", "reason"].every((key) => typeof item[key] === "string") &&
+    STATES.includes(item.state) &&
+    MODES.includes(item.mode) &&
+    SOURCES.includes(item.source) &&
+    typeof item.elapsedMs === "number" &&
+    Number.isFinite(item.elapsedMs)
+  )
+}
+
 const MAX_COMMAND = 300
 
 /** 制御文字で画面を崩さないよう、1行の表示用の文字列にする。 */
