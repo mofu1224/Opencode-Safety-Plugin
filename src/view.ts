@@ -54,8 +54,16 @@ export interface View {
   readonly summary: string
 }
 
-/** 時間は、審査中も結果も同じ単位（秒、小数1桁）で出す。 */
-const seconds = (ms: number) => `${(Math.max(0, ms) / 1000).toFixed(1)}秒`
+/** 時間は長さに応じて ms・s・m で出す。1秒未満は ms、1分未満は s（小数1桁）、それ以上は m と s。 */
+export function duration(ms: number): string {
+  const value = Math.max(0, Number.isFinite(ms) ? ms : 0)
+  // 繰り上がりで「1000ms」「60.0s」と出さないよう、丸めた値で単位を選ぶ。
+  if (Math.round(value) < 1000) return `${Math.round(value)}ms`
+  const tenths = Math.round(value / 100)
+  if (tenths < 600) return `${(tenths / 10).toFixed(1)}s`
+  const total = Math.round(value / 1000)
+  return `${Math.floor(total / 60)}m${String(total % 60).padStart(2, "0")}s`
+}
 const name = (status: Status) => (status.action === "shell" ? status.command : `${status.action} ${status.command}`)
 
 /** 状態の記号と名前。件数の表示にも同じ名前を使う。 */
@@ -70,7 +78,7 @@ export const STATE_LABELS = {
 function label(status: Status, elapsedMs: number, others = ""): { tone: Tone; label: string } {
   const { mark, name: state, tone } = STATE_LABELS[status.state]
   const observed = status.mode === "observe" && status.state !== "reviewing" ? "（観察のみ）" : ""
-  const time = status.source === "rule" ? "" : ` ${seconds(elapsedMs)}`
+  const time = status.source === "rule" ? "" : ` ${duration(elapsedMs)}`
   return { tone, label: `${mark} ${state}${observed} ${status.reason}${others}${time}` }
 }
 

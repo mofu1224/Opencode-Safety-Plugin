@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { isStatus, oneLine, type Status } from "../src/status.ts"
-import { EMPTY, fit, MAX_BOARDS, record, render, STALE_MS, tint, update, type Board } from "../src/view.ts"
+import { duration, EMPTY, fit, MAX_BOARDS, record, render, STALE_MS, tint, update, type Board } from "../src/view.ts"
 
 const status = (value: Partial<Status>): Status => ({
   id: "1",
@@ -22,18 +22,18 @@ test("表示: 審査中から結果へ切り替わる", () => {
   const reviewing = update(EMPTY, status({ reason: "承認の判断" }), 1000)
   assert.deepEqual(render(reviewing, 1400), {
     tone: "info",
-    label: "◌ 審査中 承認の判断 0.4秒",
+    label: "◌ 審査中 承認の判断 400ms",
     command: "make",
     summary: "許可0 拒否0 要確認0",
   })
   const second = update(reviewing, status({ reason: "安全性の判断" }), 1500)
-  assert.equal(render(second, 1900)?.label, "◌ 審査中 安全性の判断 0.9秒")
+  assert.equal(render(second, 1900)?.label, "◌ 審査中 安全性の判断 900ms")
   assert.equal(second.active.length, 1)
   const result = { state: "allow", source: "model", elapsedMs: 512, reason: "承認あり（98%）" } as const
   const done = update(second, status(result), 1500)
   assert.deepEqual(render(done, 9000), {
     tone: "success",
-    label: "✓ 許可 承認あり（98%） 0.5秒",
+    label: "✓ 許可 承認あり（98%） 512ms",
     command: "make",
     summary: "許可1 拒否0 要確認0",
   })
@@ -50,10 +50,10 @@ test("表示: 登録済み・拒否・要確認・観察・MCP", () => {
     "✗ 拒否 固定規則: ディスクの初期化",
   )
   const denied = label({ state: "deny", source: "model", reason: "元に戻せない変更（98%）", elapsedMs: 1234 })
-  assert.deepEqual([denied?.label, denied?.tone], ["✗ 拒否 元に戻せない変更（98%） 1.2秒", "error"])
+  assert.deepEqual([denied?.label, denied?.tone], ["✗ 拒否 元に戻せない変更（98%） 1.2s", "error"])
   const asked = label({ state: "ask", source: "failure", reason: "審査失敗: 時間切れ", elapsedMs: 8000 })
-  assert.deepEqual([asked?.label, asked?.tone], ["? 要確認 審査失敗: 時間切れ 8.0秒", "warning"])
-  assert.equal(label({ state: "deny", mode: "observe", source: "model", reason: "x" })?.label, "✗ 拒否（観察のみ） x 0.0秒")
+  assert.deepEqual([asked?.label, asked?.tone], ["? 要確認 審査失敗: 時間切れ 8.0s", "warning"])
+  assert.equal(label({ state: "deny", mode: "observe", source: "model", reason: "x" })?.label, "✗ 拒否（観察のみ） x 0ms")
   assert.equal(
     label({ state: "allow", action: "windows-mcp_PowerShell", command: "{}" })?.command,
     "windows-mcp_PowerShell {}",
@@ -64,7 +64,7 @@ test("表示: 並行する審査を数え、終わったものだけ外す", () 
   const reason = "承認の判断"
   let board = update(EMPTY, status({ id: "a", command: "a", reason }), 0)
   board = update(board, status({ id: "b", command: "b", reason }), 100)
-  assert.match(render(board, 200)?.label ?? "", /^◌ 審査中 承認の判断（ほか1件） 0\.1秒$/)
+  assert.match(render(board, 200)?.label ?? "", /^◌ 審査中 承認の判断（ほか1件） 100ms$/)
   board = update(board, status({ id: "b", command: "b", state: "deny", reason: "x" }), 300)
   assert.equal(render(board, 300)?.command, "a")
   board = update(board, status({ id: "a", command: "a", state: "allow", source: "model" }), 400)
@@ -75,6 +75,13 @@ test("表示: 終了の知らせが来ない審査は残さない", () => {
   const board = update(EMPTY, status({}), 0)
   assert.equal(render(board, STALE_MS), undefined)
   assert.equal(update(board, status({ id: "2" }), STALE_MS).active.length, 1)
+})
+
+test("表示: 時間は長さに応じて ms・s・m で出す", () => {
+  assert.deepEqual(
+    [0, 512, 999.4, 999.6, 1234, 59_940, 59_960, 65_000, 125_400, -5, Number.NaN].map(duration),
+    ["0ms", "512ms", "999ms", "1.0s", "1.2s", "59.9s", "1m00s", "1m05s", "2m05s", "0ms", "0ms"],
+  )
 })
 
 test("表示: 形の合わない知らせを受け付けない", () => {
