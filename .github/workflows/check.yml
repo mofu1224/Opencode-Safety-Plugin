@@ -29,3 +29,21 @@ jobs:
         run: |
           export OPENCODE_BIN="$(node -p "require('path').join(require('child_process').execSync('npm root -g').toString().trim(), '@opencode/cli/bin/opencode.exe')")"
           npm run smoke -- --offline
+
+  ci-gate:
+    name: CI Gate
+    if: always()
+    needs: [check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify required jobs
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Required job results: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != "success" ]; then
+              exit 1
+            fi
+          done
