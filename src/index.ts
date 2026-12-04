@@ -4,9 +4,8 @@ import { Audit, auditPath } from "./audit.ts"
 import { ShellCalls } from "./calls.ts"
 import { DEFAULT_ACTIONS, matchesAction, parseConfig } from "./config.ts"
 import type { DecisionApi } from "./decision.ts"
-import { APPROVAL, percent } from "./policy.ts"
 import { redact } from "./redact.ts"
-import { combine, describe, failure, review, type ReviewDeps } from "./review.ts"
+import { combine, describe, explain, failure, message, review, STAGE_LABELS, type ReviewDeps } from "./review.ts"
 import { isProtectedPath } from "./safe/sensitive.ts"
 import { oneLine, STATUS_RPC, type Status } from "./status.ts"
 import { textDecisions } from "./text.ts"
@@ -15,6 +14,7 @@ import { textDecisions } from "./text.ts"
 const CLEANUP_MS = 10_000
 /** 表示に使う分だけ読む。 */
 const DISPLAY_SOURCE = 20_000
+const KEPT_ASK = "権限設定で確認が必要な操作（resolveAsk が false）"
 
 /**
  * 無くても審査を続けられる機能を登録する。OpenCodeの版の違いで使えなくても、読込は失敗させない
@@ -46,7 +46,7 @@ const plugin: Plugin.Plugin = {
       await ctx.permission.hook("evaluate", (event) => {
         if (event.effect === "deny" || !isTarget(event)) return
         event.effect = "ask"
-        event.message = `安全審査の設定エラー: ${parsed.error}`
+        event.message = message("ask", failure(`設定の誤り（${parsed.error}）`).reason)
       })
       return
     }
@@ -108,36 +108,31 @@ const plugin: Plugin.Plugin = {
           notify({
             ...base,
             state: "reviewing",
-            reason: stage === "approval" ? "承認を確認中" : "安全性を審査中",
+            reason: STAGE_LABELS[stage],
             source: "",
-            elapsedMs: 0,
+            elapsedMs: Math.round(performance.now() - start),
           }),
         )
         const elapsedMs = Math.round(performance.now() - start)
-        const state = config.mode === "observe" ? verdict.effect : combine(original, verdict, config.resolveAsk)
-        // 許可されなかったときは、承認がどれだけ足りなかったかも見せる。
-        const approval = verdict.effect === "allow" ? undefined : verdict.probabilities?.[APPROVAL]
-        const reason = verdict.reason + (approval === undefined ? "" : `・承認${percent(approval)}`)
-        notify({ ...base, state, reason: oneLine(reason), source: verdict.source, elapsedMs })
+        const effect = config.mode === "observe" ? verdict.effect : combine(original, verdict, config.resolveAsk)
+        // 審査では許可でも、権限設定の ask が残るときは、その旨を理由にする。
+        const reason = effect !== "allow" && verdict.effect === "allow" ? KEPT_ASK : explain(verdict)
+        notify({ ...base, state: effect, reason: oneLine(reason), source: verdict.source, elapsedMs })
         if (audit)
           track(
             Promise.resolve().then(() =>
               audit.write({ operation, verdict, mode: config.mode, model, original, elapsedMs }),
             ),
           )
-        return verdict
+        return { effect, reason }
       }
       if (config.mode === "observe") {
         track(run())
         return
       }
-      const verdict = await run()
-      event.effect = combine(original, verdict, config.resolveAsk)
-      if (event.effect !== "allow")
-        event.message =
-          event.effect === "deny"
-            ? `安全審査で拒否: ${verdict.reason}。別の方法で回避しないでください。必要な操作なら、対象と影響を示して会話でユーザーの承認を得てください。`
-            : `安全審査: ${verdict.reason}`
+      const { effect, reason } = await run()
+      event.effect = effect
+      if (effect !== "allow") event.message = message(effect, reason)
     }
 
     // 審査の入口を最初に登録する。これだけは、使えなければ読込を失敗させる。
@@ -149,7 +144,7 @@ const plugin: Plugin.Plugin = {
         // 想定外の失敗でも、無審査で通さない。
         if (config.mode === "observe") return
         event.effect = "ask"
-        event.message = `安全審査: ${failure(describe(error)).reason}`
+        event.message = message("ask", failure(describe(error)).reason)
       }
     })
     // 全文の控え。使えなければ全文不明として、人の確認に回る。

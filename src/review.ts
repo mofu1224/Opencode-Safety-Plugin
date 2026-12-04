@@ -7,6 +7,7 @@ import {
   approvalOf,
   decideApproval,
   decideSafety,
+  percent,
   SAFETY_QUESTIONS,
   type Question,
 } from "./policy.ts"
@@ -26,17 +27,37 @@ export interface ReviewDeps {
 /** モデルの審査の段に入ったときの知らせ。 */
 export type OnReview = (stage: "approval" | "safety") => void
 
+/**
+ * 判定の理由は「種類: 詳細」か「名前（確率）」の形の短い名詞句にそろえる。
+ * CLIの表示、エージェントへの文、監査記録で同じ文を使う。
+ */
 const tooLong: Verdict = {
   effect: "deny",
-  reason: "操作が長すぎて内容を審査できません。分けて実行してください",
+  reason: "固定規則: 長すぎて審査できない操作（分けて実行してください）",
   source: "rule",
 }
 
 export const failure = (reason: string): Verdict => ({
   effect: "ask",
-  reason: `審査できませんでした: ${reason}`,
+  reason: `審査失敗: ${reason}`,
   source: "failure",
 })
+
+/** 審査中の段の名前。 */
+export const STAGE_LABELS = { approval: "承認の判断", safety: "安全性の判断" } as const
+
+/** 表示とエージェントへの文に使う理由。許可されなかったときは、承認がどれだけ足りなかったかも添える。 */
+export function explain(verdict: Verdict): string {
+  const approval = verdict.effect === "allow" ? undefined : verdict.probabilities?.[APPROVAL]
+  return approval === undefined ? verdict.reason : `${verdict.reason}・承認なし（${percent(approval)}）`
+}
+
+/** 許可しなかったときに、エージェントへ返す文。 */
+export function message(effect: "ask" | "deny", reason: string): string {
+  return effect === "deny"
+    ? `安全審査で拒否: ${reason}。別の方法で回避しないでください。必要な操作なら、対象と影響を示して会話でユーザーの承認を得てください。`
+    : `安全審査で要確認: ${reason}`
+}
 
 /** 例外を、確認の画面に出せる短い説明にする。 */
 export function describe(error: unknown): string {

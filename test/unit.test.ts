@@ -533,6 +533,29 @@ test("呼び出し: 無応答なら途中でもう1つ要求し、先の答え�
   assert.equal(count, 1)
 })
 
+test("呼び出し: 2つ目を出した後で1つ目が失敗しても、2つ目の答えを待つ", async () => {
+  const [evidence] = buildEvidence(shell("make"), [])
+  assert.ok(evidence)
+  let count = 0
+  const api: DecisionApi = async (input, extra) => {
+    if (++count === 1) {
+      // 2つ目を出す200ms後より遅く、2つ目の答えより早く失敗する。
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      throw new Error("bad request")
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    return answering({})(input, extra)
+  }
+  const result = await askModel(api, evidence, QUESTIONS, { model: { providerID: "p", id: "m" }, timeoutMs: 400 })
+  assert.equal(count, 2)
+  assert.equal(result.approved, 0)
+  // 2つ目を出す前に失敗が確定したら、待たずに失敗する。
+  const failing: DecisionApi = async () => {
+    throw new Error("bad request")
+  }
+  await assert.rejects(askModel(failing, evidence, QUESTIONS, { model: { providerID: "p", id: "m" }, timeoutMs: 400 }), /bad request/)
+})
+
 test("審査: 会話を取得できないままでも、制限時間で確認に回る", async () => {
   for (const sessions of [
     { get: () => new Promise<never>(() => {}), messages: async () => [] },

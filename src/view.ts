@@ -28,6 +28,21 @@ export function update(board: Board, status: Status, now: number): Board {
   return { active, last: status, counts: { ...board.counts, [status.state]: board.counts[status.state] + 1 } }
 }
 
+/** 長く起動したままでも増え続けないよう、覚えておく会話の数。 */
+export const MAX_BOARDS = 50
+
+/** 会話ごとの表示に1つの知らせを反映する。新しい会話が増えたら、最も古く更新された会話を忘れる。 */
+export function record(
+  boards: Readonly<Record<string, Board>>,
+  root: string,
+  status: Status,
+  now: number,
+): Readonly<Record<string, Board>> {
+  const { [root]: board = EMPTY, ...others } = boards
+  const kept = Object.entries(others).slice(-(MAX_BOARDS - 1))
+  return Object.fromEntries([...kept, [root, update(board, status, now)]])
+}
+
 export type Tone = "info" | "success" | "warning" | "error"
 
 export interface View {
@@ -39,36 +54,41 @@ export interface View {
   readonly summary: string
 }
 
+/** 時間は、審査中も結果も同じ単位（秒、小数1桁）で出す。 */
 const seconds = (ms: number) => `${(Math.max(0, ms) / 1000).toFixed(1)}秒`
-const time = (ms: number) => (ms < 1000 ? `${Math.round(ms)}ms` : seconds(ms))
 const name = (status: Status) => (status.action === "shell" ? status.command : `${status.action} ${status.command}`)
 
-function result(status: Status): { tone: Tone; label: string } {
-  const observed = status.mode === "observe" ? "（観察のみ）" : ""
-  switch (status.state) {
-    case "deny":
-      return { tone: "error", label: `✗ 拒否${observed} ${status.reason}` }
-    case "ask":
-      return { tone: "warning", label: `? 要確認${observed} ${status.reason}` }
-    default:
-      return {
-        tone: "success",
-        label: `✓ 許可${observed} ${status.source === "rule" ? "登録済み" : `${status.reason} ${time(status.elapsedMs)}`}`,
-      }
-  }
+/** 状態の記号と名前。件数の表示にも同じ名前を使う。 */
+export const STATE_LABELS = {
+  reviewing: { mark: "◌", name: "審査中", tone: "info" },
+  allow: { mark: "✓", name: "許可", tone: "success" },
+  deny: { mark: "✗", name: "拒否", tone: "error" },
+  ask: { mark: "?", name: "要確認", tone: "warning" },
+} as const satisfies Record<Status["state"], { mark: string; name: string; tone: Tone }>
+
+/** どの状態も「記号 状態 理由 時間」の順に並べる。固定規則はモデルを通さないため時間を出さない。 */
+function label(status: Status, elapsedMs: number, others = ""): { tone: Tone; label: string } {
+  const { mark, name: state, tone } = STATE_LABELS[status.state]
+  const observed = status.mode === "observe" && status.state !== "reviewing" ? "（観察のみ）" : ""
+  const time = status.source === "rule" ? "" : ` ${seconds(elapsedMs)}`
+  return { tone, label: `${mark} ${state}${observed} ${status.reason}${others}${time}` }
 }
 
 /** 表示する内容。まだ何もなければ undefined。 */
 export function render(board: Board, now: number): View | undefined {
   const { allow, ask, deny } = board.counts
-  const summary = `許可${allow} 拒否${deny} 確認${ask}`
+  const summary = [
+    `${STATE_LABELS.allow.name}${allow}`,
+    `${STATE_LABELS.deny.name}${deny}`,
+    `${STATE_LABELS.ask.name}${ask}`,
+  ].join(" ")
   const active = board.active.filter((item) => now - item.since < STALE_MS)
   const current = active.at(-1)
   if (current) {
     const others = active.length > 1 ? `（ほか${active.length - 1}件）` : ""
-    return { tone: "info", label: `◌ ${current.reason}${others} ${seconds(now - current.since)}`, command: name(current), summary }
+    return { ...label(current, now - current.since, others), command: name(current), summary }
   }
-  return board.last && { ...result(board.last), command: name(board.last), summary }
+  return board.last && { ...label(board.last, board.last.elapsedMs), command: name(board.last), summary }
 }
 
 interface Rgb {

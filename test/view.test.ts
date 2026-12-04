@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { oneLine, type Status } from "../src/status.ts"
-import { EMPTY, fit, render, STALE_MS, tint, update } from "../src/view.ts"
+import { isStatus, oneLine, type Status } from "../src/status.ts"
+import { EMPTY, fit, MAX_BOARDS, record, render, STALE_MS, tint, update, type Board } from "../src/view.ts"
 
 const status = (value: Partial<Status>): Status => ({
   id: "1",
@@ -19,35 +19,41 @@ const status = (value: Partial<Status>): Status => ({
 test("表示: 何もなければ出さない", () => assert.equal(render(EMPTY, 0), undefined))
 
 test("表示: 審査中から結果へ切り替わる", () => {
-  const reviewing = update(EMPTY, status({ reason: "承認を確認中" }), 1000)
+  const reviewing = update(EMPTY, status({ reason: "承認の判断" }), 1000)
   assert.deepEqual(render(reviewing, 1400), {
     tone: "info",
-    label: "◌ 承認を確認中 0.4秒",
+    label: "◌ 審査中 承認の判断 0.4秒",
     command: "make",
-    summary: "許可0 拒否0 確認0",
+    summary: "許可0 拒否0 要確認0",
   })
-  const second = update(reviewing, status({ reason: "安全性を審査中" }), 1500)
-  assert.equal(render(second, 1900)?.label, "◌ 安全性を審査中 0.9秒")
+  const second = update(reviewing, status({ reason: "安全性の判断" }), 1500)
+  assert.equal(render(second, 1900)?.label, "◌ 審査中 安全性の判断 0.9秒")
   assert.equal(second.active.length, 1)
   const result = { state: "allow", source: "model", elapsedMs: 512, reason: "承認あり（98%）" } as const
   const done = update(second, status(result), 1500)
   assert.deepEqual(render(done, 9000), {
     tone: "success",
-    label: "✓ 許可 承認あり（98%） 512ms",
+    label: "✓ 許可 承認あり（98%） 0.5秒",
     command: "make",
-    summary: "許可1 拒否0 確認0",
+    summary: "許可1 拒否0 要確認0",
   })
 })
 
 test("表示: 登録済み・拒否・要確認・観察・MCP", () => {
   const label = (value: Partial<Status>) => render(update(EMPTY, status(value), 0), 0)
-  assert.equal(label({ state: "allow", source: "rule" })?.label, "✓ 許可 登録済み")
-  assert.deepEqual(
-    [label({ state: "deny", reason: "元に戻せない変更（98%）" })?.label, label({ state: "deny" })?.tone],
-    ["✗ 拒否 元に戻せない変更（98%）", "error"],
+  assert.equal(
+    label({ state: "allow", source: "rule", reason: "固定規則: 登録済みの操作" })?.label,
+    "✓ 許可 固定規則: 登録済みの操作",
   )
-  assert.equal(label({ state: "ask", reason: "審査できませんでした: 時間切れ" })?.tone, "warning")
-  assert.equal(label({ state: "deny", mode: "observe", reason: "x" })?.label, "✗ 拒否（観察のみ） x")
+  assert.equal(
+    label({ state: "deny", source: "rule", reason: "固定規則: ディスクの初期化" })?.label,
+    "✗ 拒否 固定規則: ディスクの初期化",
+  )
+  const denied = label({ state: "deny", source: "model", reason: "元に戻せない変更（98%）", elapsedMs: 1234 })
+  assert.deepEqual([denied?.label, denied?.tone], ["✗ 拒否 元に戻せない変更（98%） 1.2秒", "error"])
+  const asked = label({ state: "ask", source: "failure", reason: "審査失敗: 時間切れ", elapsedMs: 8000 })
+  assert.deepEqual([asked?.label, asked?.tone], ["? 要確認 審査失敗: 時間切れ 8.0秒", "warning"])
+  assert.equal(label({ state: "deny", mode: "observe", source: "model", reason: "x" })?.label, "✗ 拒否（観察のみ） x 0.0秒")
   assert.equal(
     label({ state: "allow", action: "windows-mcp_PowerShell", command: "{}" })?.command,
     "windows-mcp_PowerShell {}",
@@ -55,20 +61,43 @@ test("表示: 登録済み・拒否・要確認・観察・MCP", () => {
 })
 
 test("表示: 並行する審査を数え、終わったものだけ外す", () => {
-  const reason = "承認を確認中"
+  const reason = "承認の判断"
   let board = update(EMPTY, status({ id: "a", command: "a", reason }), 0)
   board = update(board, status({ id: "b", command: "b", reason }), 100)
-  assert.match(render(board, 200)?.label ?? "", /承認を確認中（ほか1件）/)
+  assert.match(render(board, 200)?.label ?? "", /^◌ 審査中 承認の判断（ほか1件） 0\.1秒$/)
   board = update(board, status({ id: "b", command: "b", state: "deny", reason: "x" }), 300)
   assert.equal(render(board, 300)?.command, "a")
   board = update(board, status({ id: "a", command: "a", state: "allow", source: "model" }), 400)
-  assert.equal(render(board, 400)?.summary, "許可1 拒否1 確認0")
+  assert.equal(render(board, 400)?.summary, "許可1 拒否1 要確認0")
 })
 
 test("表示: 終了の知らせが来ない審査は残さない", () => {
   const board = update(EMPTY, status({}), 0)
   assert.equal(render(board, STALE_MS), undefined)
   assert.equal(update(board, status({ id: "2" }), STALE_MS).active.length, 1)
+})
+
+test("表示: 形の合わない知らせを受け付けない", () => {
+  assert.equal(isStatus(status({})), true)
+  for (const value of [
+    null,
+    "x",
+    { ...status({}), state: "unknown" },
+    { ...status({}), elapsedMs: Number.NaN },
+    { ...status({}), reason: undefined },
+  ])
+    assert.equal(isStatus(value), false, JSON.stringify(value))
+})
+
+test("表示: 覚えておく会話の数を限り、最も古く更新された会話から忘れる", () => {
+  let boards: Readonly<Record<string, Board>> = {}
+  for (let index = 0; index <= MAX_BOARDS; index++) boards = record(boards, `s${index}`, status({ id: `${index}` }), 0)
+  assert.equal(Object.keys(boards).length, MAX_BOARDS)
+  assert.ok(!("s0" in boards) && "s1" in boards)
+  // 更新した会話は新しい側へ移り、忘れられない。
+  boards = record(boards, "s1", status({ id: "x" }), 0)
+  boards = record(boards, "new", status({ id: "y" }), 0)
+  assert.ok("s1" in boards && !("s2" in boards))
 })
 
 test("表示: 制御文字を除き、幅に収める", () => {

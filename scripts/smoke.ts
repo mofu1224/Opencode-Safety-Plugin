@@ -360,7 +360,7 @@ try {
     result = await turn(work1, "execute", mcpCode("Set-Content x.txt 1"))
     expect(
       "MCPも時間切れのときはユーザーに確認する",
-      /審査できませんでした/.test(result.asked ?? "") && !/Set-Content/.test(await mcpCalls()),
+      /審査失敗/.test(result.asked ?? "") && !/Set-Content/.test(await mcpCalls()),
       result,
     )
     fault = "none"
@@ -376,7 +376,7 @@ try {
       result = await turn(work1, "shell", command, "reject")
       expect(
         `${label}のときはユーザーに確認し、断れば実行されない`,
-        /審査できませんでした/.test(result.asked ?? "") && result.state === "error" && !existsSync(file(name)),
+        /審査失敗/.test(result.asked ?? "") && result.state === "error" && !existsSync(file(name)),
         result,
       )
       result = await turn(work1, "shell", command, "once")
@@ -436,7 +436,7 @@ try {
     const result = await turn(work1, "shell", { command: "git status" })
     expect(
       "設定を誤ると、ユーザーに確認する",
-      /設定エラー/.test(result.asked ?? "") && result.state === "error",
+      /審査失敗: 設定の誤り/.test(result.asked ?? "") && result.state === "error",
       result,
     )
   })
